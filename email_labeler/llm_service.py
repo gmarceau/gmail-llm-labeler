@@ -343,6 +343,8 @@ class LLMService:
         from _num_ctx's coarse ladder, not the raw prompt length, so ollama
         keeps one loaded runner instead of spawning a private model copy per
         distinct prompt size (the 2026-10-06 runner-stampede incident).
+        The format field is a JSON schema (structured outputs): ollama
+        constrains decoding so category can only be a configured label.
         """
         self._ensure_ollama_running()
         response = httpx.post(
@@ -351,6 +353,14 @@ class LLMService:
                 "model": self.model,
                 "messages": messages,
                 "stream": False,
+                "format": {
+                    "type": "object",
+                    "properties": {
+                        "category": {"type": "string", "enum": list(self.categories)},
+                        "explanation": {"type": "string"},
+                    },
+                    "required": ["category", "explanation"],
+                },
                 "options": {
                     "num_ctx": self._num_ctx(messages),
                     "temperature": self.temperature,
@@ -390,46 +400,33 @@ class LLMService:
 
         Empty, unparseable, or unknown-category responses raise ValueError;
         categorize_email turns that into an error-log entry and an
-        LLMCategorizationError — never a silently invented category.
+        LLMCategorizationError — never a silently invented category. No
+        free-text scan or fuzzy match: the ollama call constrains output to
+        the category enum, so an off-schema reply is an error and the message
+        stays uncategorized until the next run.
         """
         response_text = response_text.strip()
         logging.debug(f"Subject: {subject}")
         logging.debug(f"LLM response: {response_text[:500]}")
 
-        # Try to parse as JSON
         try:
             response_json = json.loads(response_text)
-            category = response_json.get("category", "").strip()
-            explanation = response_json.get("explanation", "").strip()
-            logging.debug(f"Categorized as: {category} - {explanation}")
         except json.JSONDecodeError as e:
-            logging.warning("Failed to parse JSON response, attempting text extraction")
-            # Fallback: try to extract category from text
-            for label in self.categories:
-                if label.lower() in response_text.lower():
-                    logging.info(f"Extracted category '{label}' from non-JSON response")
-                    return label, "Extracted from response"
             raise ValueError(
-                f"Unparseable LLM response (not JSON, no configured category name in text): "
-                f"{response_text[:200]!r}"
+                f"Unparseable LLM response (not JSON): {response_text[:200]!r}"
             ) from e
+        if not isinstance(response_json, dict):
+            raise ValueError(f"Unparseable LLM response (not a JSON object): {response_text[:200]!r}")
+        category = str(response_json.get("category", "")).strip()
+        explanation = str(response_json.get("explanation", "")).strip()
+        logging.debug(f"Categorized as: {category} - {explanation}")
 
-        # Validate category
         if category in self.categories:
             return category, explanation
 
         if not category:
-            # An empty 'category' field fuzzy-matches the first configured label
-            # ("" is "in" every string) — a silent invention, not a match.
             raise ValueError("LLM response JSON has an empty 'category' field")
 
-        # Try fuzzy matching
-        category_lower = category.lower()
-        for label in self.categories:
-            if label.lower() in category_lower or category_lower in label.lower():
-                logging.info(f"Fuzzy matched '{category}' to '{label}'")
-                return label, explanation
-        logging.warning(f"Category '{category}' not in predefined list")
         raise ValueError(
             f"Unknown category {category!r}: not among configured categories {self.categories}"
         )

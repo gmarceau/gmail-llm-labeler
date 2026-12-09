@@ -862,6 +862,57 @@ class TestOllamaNumCtx:
         mock_openai.assert_called_once_with(api_key="test-key", timeout=120)
 
 
+class TestOllamaStructuredOutput:
+    """The ollama call constrains output to the category enum (bead 1mf), and
+    an off-schema or non-JSON reply is an error — no text-scan/fuzzy rescue."""
+
+    def _categorize_with_reply(self, content: str):
+        with (
+            patch.object(LLMService, "_ensure_ollama_running"),
+            patch("email_labeler.llm_service.httpx.post") as mock_post,
+        ):
+            service = LLMService(
+                categories=TEST_CATEGORIES,
+                max_content_length=TEST_MAX_CONTENT_LENGTH,
+                service="ollama",
+            )
+            mock_post.return_value.json.return_value = {"message": {"content": content}}
+            try:
+                return service.categorize_email("Subject: test\n\nbody")
+            finally:
+                self.request_body = mock_post.call_args[1]["json"]
+
+    def test_request_carries_category_enum_schema(self):
+        assert self._categorize_with_reply('{"category": "Work", "explanation": "ok"}') == (
+            "Work",
+            "ok",
+        )
+        assert self.request_body["format"] == {
+            "type": "object",
+            "properties": {
+                "category": {"type": "string", "enum": TEST_CATEGORIES},
+                "explanation": {"type": "string"},
+            },
+            "required": ["category", "explanation"],
+        }
+
+    def test_non_json_reply_raises(self):
+        """Free text naming a category used to be rescued by a text scan."""
+        with pytest.raises(LLMCategorizationError, match="Unparseable LLM response"):
+            self._categorize_with_reply("I think this is Work email.")
+        assert len(read_error_log()) == 1
+
+    def test_off_schema_category_raises(self):
+        """A near-miss label used to be fuzzy-matched ('Work stuff' -> 'Work')."""
+        with pytest.raises(LLMCategorizationError, match="Unknown category 'Work stuff'"):
+            self._categorize_with_reply('{"category": "Work stuff", "explanation": "x"}')
+        assert len(read_error_log()) == 1
+
+    def test_non_object_json_raises(self):
+        with pytest.raises(LLMCategorizationError, match="not a JSON object"):
+            self._categorize_with_reply('["Work"]')
+
+
 class TestResolveOllamaBinary:
     """The auto-spawn fallback must survive scheduled-run PATHs that omit Homebrew."""
 
