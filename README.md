@@ -40,7 +40,10 @@ pip install .
 
 `gmail-llm` never talks to Gmail. It reads mail with `notmuch` and writes
 its result as notmuch tags; lieer syncs the tags to Gmail labels. So the
-Google sign-in lives in lieer, not here:
+Google sign-in lives in lieer, not here. The full notmuch and lieer setup on
+macOS, from the Google OAuth client to the first tag round trip, is in
+[SETUP.md](https://github.com/gmarceau/emacs-bagatelle--notmuch-lieer-pandoc-openrouter/blob/main/SETUP.md)
+of emacs-bagatelle--notmuch-lieer-pandoc-openrouter. In short:
 
 1. Set up lieer for your account (`gmi init`, `gmi pull`) and run `notmuch new`
    so notmuch indexes its Maildir.
@@ -122,6 +125,14 @@ gmail-llm-labeler/
 - **Local LLM**: ollama, with structured output limited to the categories.
 - **No state file**: a message is done when it carries a category tag.
 - **Dry run**: `label --dry-run` prints the tag changes and writes nothing.
+
+## Credits
+
+This repo started as a fork of
+[gmail-llm-labeler](https://github.com/ColeMurray/gmail-llm-labeler) by Cole
+Murray. Thank you, Cole, for the idea of sorting a Gmail inbox with an LLM,
+and for the original code: the LLM service and the classification pipeline
+this tool grew from.
 
 ## License
 
