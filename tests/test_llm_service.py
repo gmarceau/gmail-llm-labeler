@@ -419,10 +419,14 @@ class TestLLMService:
 
     def test_timeout_handling(self, mock_openai_client):
         """Test handling of API timeouts."""
+        import httpx
         from openai import APITimeoutError
 
         email_content = "Test email"
-        mock_openai_client.chat.completions.create.side_effect = APITimeoutError("Request Timeout")  # type: ignore[arg-type]
+        # openai's APITimeoutError takes the httpx.Request that timed out, not a message.
+        mock_openai_client.chat.completions.create.side_effect = APITimeoutError(
+            request=httpx.Request("POST", "http://localhost/v1/chat/completions")
+        )
 
         # Create LLMService with mocked client
         llm_service = LLMService(
