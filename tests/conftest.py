@@ -3,6 +3,7 @@
 import sqlite3
 import tempfile
 from datetime import datetime
+from pathlib import Path
 from typing import List, Tuple
 from unittest.mock import MagicMock, Mock, patch
 
@@ -447,3 +448,75 @@ def llm_service_type(request):
 def batch_size(request):
     """Parametrize tests for different batch sizes."""
     return request.param
+
+
+# ---------------------------------------------------------------------------
+# Harness for the notmuch rewrite (epic gmail-llm-labeler-9fs, testing strategy).
+# Helpers live in tests/helpers/; these are the fixtures that use them.
+# ---------------------------------------------------------------------------
+
+from tests.helpers import DUMMY_KEY  # noqa: E402
+from tests.helpers import network_guard  # noqa: E402
+from tests.helpers.corpus import build_notmuch_corpus, notmuch_binary  # noqa: E402
+from tests.helpers.fake_llm import FakeLLMServer  # noqa: E402
+
+
+def pytest_collection_modifyitems(config, items):
+    """Skip tests marked 'notmuch' when the notmuch binary is not installed."""
+    if notmuch_binary() is not None:
+        return
+    skip = pytest.mark.skip(reason="notmuch binary not found")
+    for item in items:
+        if "notmuch" in item.keywords:
+            item.add_marker(skip)
+
+
+@pytest.fixture(autouse=True)
+def block_network(request, monkeypatch):
+    """No test reaches the network: only localhost and Unix sockets connect.
+
+    Tests marked 'live' (run only when the user asks) are exempt.
+    """
+    if request.node.get_closest_marker("live") is None:
+        network_guard.install(monkeypatch)
+    yield
+
+
+@pytest.fixture
+def notmuch_db(tmp_path, monkeypatch):
+    """A throwaway notmuch database of the synthetic corpus (tests/helpers/corpus.py).
+
+    NOTMUCH_CONFIG points at its config in tmp_path for the whole test, so
+    code under test that shells out to notmuch sees this database and never
+    the real one.
+    """
+    binary = notmuch_binary()
+    if binary is None:
+        pytest.skip("notmuch binary not found")
+    db = build_notmuch_corpus(tmp_path, binary)
+    monkeypatch.setenv("NOTMUCH_CONFIG", str(db.config_path))
+    monkeypatch.delenv("NOTMUCH_DATABASE", raising=False)
+    monkeypatch.delenv("NOTMUCH_PROFILE", raising=False)
+    # Belt and braces: the database notmuch actually opens is ours.
+    configured = Path(db.run("config", "get", "database.path").strip()).resolve()
+    assert configured.is_relative_to(tmp_path.resolve()), configured
+    return db
+
+
+@pytest.fixture
+def fake_llm():
+    """A fake ollama / OpenAI-compatible server on 127.0.0.1 (tests/helpers/fake_llm.py)."""
+    server = FakeLLMServer().start()
+    try:
+        yield server
+    finally:
+        server.stop()
+
+
+@pytest.fixture
+def dummy_key_file(tmp_path):
+    """A made-up API key in a 0600 file under tmp_path; the content is DUMMY_KEY."""
+    path = tmp_path / "openrouter.key"
+    path.write_text(DUMMY_KEY + "\n")
+    path.chmod(0o600)
+    return path
