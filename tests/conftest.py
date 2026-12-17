@@ -21,6 +21,22 @@ from email_labeler.pipeline.config import (
     SyncConfig,
     TransformConfig,
 )
+from tests.helpers import live_data_guard
+
+# Refuse, for the whole run, any open of a file under the live data dir
+# (~/.local/share/gmail-llm-labeler): see tests/helpers/live_data_guard.py.
+live_data_guard.install()
+
+
+@pytest.fixture(autouse=True)
+def no_live_data_access():
+    """Fail a test that opened a live data file, even if the code under test
+    caught the LiveDataAccessError and carried on."""
+    live_data_guard.violations.clear()
+    yield
+    caught = list(live_data_guard.violations)
+    live_data_guard.violations.clear()
+    assert not caught, "test touched the live data dir:\n" + "\n".join(caught)
 
 
 @pytest.fixture

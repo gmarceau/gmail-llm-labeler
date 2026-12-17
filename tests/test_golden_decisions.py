@@ -28,6 +28,7 @@ import pytest
 
 import email_labeler.ollama_backend as ollama_backend_module
 import email_labeler.pipeline.load_stage as load_stage_module
+from email_labeler.database import EmailDatabase
 from email_labeler.email_processor import EmailProcessor
 from email_labeler.gmail_utils import CLASSIFICATION_HEADER_NAMES
 from email_labeler.pipeline.base import PipelineContext
@@ -145,14 +146,17 @@ def _stub_llm(fake_llm) -> None:
     fake_llm.answer_by(answer)
 
 
-def run_old_pipeline(fake_llm, monkeypatch) -> Dict[str, Any]:
-    """Run the old stages on the corpus; return the decision record per corpus key."""
+def run_old_pipeline(fake_llm, monkeypatch, tmp_path: Path) -> Dict[str, Any]:
+    """Run the old stages on the corpus; return the decision record per corpus key.
+    ExtractStage saves each email it reads, so it gets a database in tmp_path:
+    without one it falls back to the live database (bead 9fs.13)."""
     monkeypatch.setattr(ollama_backend_module, "OLLAMA_BASE_URL", fake_llm.ollama_base_url)
     _stub_llm(fake_llm)
 
     config = PipelineConfig.from_yaml(str(CONFIG_FILE))
     context = PipelineContext.create(config=config)
 
+    database = EmailDatabase(database_file=str(tmp_path / "email_pipeline.db"))
     decisions: Dict[str, Any] = {}
     for key, msg in CORPUS.items():
         if key in NOT_SELECTED:
@@ -165,7 +169,9 @@ def run_old_pipeline(fake_llm, monkeypatch) -> Dict[str, Any]:
         monkeypatch.setattr(load_stage_module, "mark_as_read", gmail.gmail_mark_as_read)
 
         requests_before = fake_llm.request_count
-        records = ExtractStage(config.extract, email_processor=gmail).execute(None, context)
+        records = ExtractStage(config.extract, email_processor=gmail, database=database).execute(
+            None, context
+        )
         enriched = TransformStage(config.transform, email_processor=gmail).execute(
             records, context
         )
@@ -185,8 +191,8 @@ def run_old_pipeline(fake_llm, monkeypatch) -> Dict[str, Any]:
     return decisions
 
 
-def test_old_pipeline_matches_golden_decisions(fake_llm, monkeypatch):
-    decisions = run_old_pipeline(fake_llm, monkeypatch)
+def test_old_pipeline_matches_golden_decisions(fake_llm, monkeypatch, tmp_path):
+    decisions = run_old_pipeline(fake_llm, monkeypatch, tmp_path)
 
     if os.environ.get("UPDATE_GOLDEN"):
         GOLDEN_FILE.write_text(json.dumps(decisions, indent=2, sort_keys=True) + "\n")
