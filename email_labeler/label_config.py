@@ -21,7 +21,7 @@ every such key in the file and says what replaced it.
 """
 
 import os
-from typing import Any, Dict, List, Literal, Optional, Tuple
+from typing import Any, Dict, List, Literal, Mapping, Optional, Tuple
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
@@ -80,25 +80,21 @@ def removed_keys_in(data: Any) -> List[str]:
     return [f"{'.'.join(p)} ({REMOVED_KEYS[p]})" for p in found]
 
 
-def load_sender_rules_file(transform: Any, config_path: str) -> str:
-    """Load transform.sender_rules_file (path relative to the config) into
-    transform.sender_rules and transform.personal_domains.
+def read_sender_rules_file(sender_rules_file: str, config_path: str) -> Tuple[Dict[str, Any], str]:
+    """Read a sender_rules_file (path relative to the config) and return its
+    {sender_rules, personal_domains} (both always present, empty when the file
+    leaves them out or empty) and the path it was read from, for errors.
 
-    transform must validate on assignment, so a wrongly-typed rules file fails
-    here. Returns where the effective sender rules came from, for errors.
-    Shared with the old pipeline's PipelineConfig.from_yaml.
+    Checks the file's shape only (a mapping with no other keys); the caller
+    checks the value types. Shared with the old pipeline's PipelineConfig.
     """
-    if not transform.sender_rules_file:
-        return config_path
-    rules_path = os.path.join(
-        os.path.dirname(os.path.abspath(config_path)), transform.sender_rules_file
-    )
+    rules_path = os.path.join(os.path.dirname(os.path.abspath(config_path)), sender_rules_file)
     try:
         with open(rules_path) as rf:
             rules_data = yaml.safe_load(rf) or {}
     except OSError as e:
         raise ConfigError(
-            f"Could not read sender_rules_file {transform.sender_rules_file!r} "
+            f"Could not read sender_rules_file {sender_rules_file!r} "
             f"(resolved to {rules_path!r}, from {config_path!r}): {e}"
         ) from e
     if not isinstance(rules_data, dict):
@@ -110,16 +106,37 @@ def load_sender_rules_file(transform: Any, config_path: str) -> str:
             f"{', '.join(sorted(unknown_rules))}. "
             "Expected only 'sender_rules' and 'personal_domains'."
         )
-    # Validated on assignment: a sender_rules that is a list or string (or
-    # personal_domains as a dict or string) fails right here, named with the
-    # rules file. The `or {}`/`or []` keep empty values tolerated.
+    # The `or {}`/`or []` keep empty values tolerated.
+    rules = {
+        "sender_rules": rules_data.get("sender_rules") or {},
+        "personal_domains": rules_data.get("personal_domains") or [],
+    }
+    return rules, rules_path
+
+
+def invalid_sender_rules_file(e: ValidationError, rules_path: str, config_path: str) -> ConfigError:
+    """The error for a sender_rules_file whose values have the wrong type."""
+    return ConfigError(f"Invalid sender_rules_file {rules_path!r} (from {config_path!r}):\n{e}")
+
+
+def load_sender_rules_file(transform: Any, config_path: str) -> str:
+    """Load transform.sender_rules_file into transform.sender_rules and
+    transform.personal_domains, in place.
+
+    For the old pipeline's PipelineConfig only, whose TransformConfig is
+    mutable and validates on assignment, so a wrongly-typed rules file fails
+    here. 'label' merges the rules in before validation instead (see
+    LabelConfig.from_yaml). Returns where the effective sender rules came
+    from, for errors.
+    """
+    if not transform.sender_rules_file:
+        return config_path
+    rules, rules_path = read_sender_rules_file(transform.sender_rules_file, config_path)
     try:
-        transform.sender_rules = rules_data.get("sender_rules") or {}
-        transform.personal_domains = rules_data.get("personal_domains") or []
+        transform.sender_rules = rules["sender_rules"]
+        transform.personal_domains = rules["personal_domains"]
     except ValidationError as e:
-        raise ConfigError(
-            f"Invalid sender_rules_file {rules_path!r} (from {config_path!r}):\n{e}"
-        ) from e
+        raise invalid_sender_rules_file(e, rules_path, config_path) from e
     return rules_path
 
 
@@ -143,13 +160,15 @@ def check_sender_rule_values(transform: Any, rules_source: str, config_path: str
         )
         raise ConfigError(
             f"Invalid sender_rules in {source}: rule values must be one of the "
-            f"configured categories {transform.categories} (case-sensitive). "
+            f"configured categories {list(transform.categories)} (case-sensitive). "
             f"Offending rule(s):\n  " + "\n  ".join(invalid_rules)
         )
 
 
 class _Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    """Unknown keys fail; a built model cannot be changed."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
 
 class LabelPaths(_Strict):
@@ -182,16 +201,12 @@ class LabelEscalation(_Strict):
     body_head_lines: int = 10
 
 
-class LabelTransform(BaseModel):
+class LabelTransform(_Strict):
     """How to classify. Field names and meanings as the old TransformConfig."""
-
-    # validate_assignment: load_sender_rules_file assigns the rules after
-    # construction; a wrongly-typed rules file must fail at load.
-    model_config = ConfigDict(extra="forbid", validate_assignment=True)
 
     llm_service: Literal["ollama"] = "ollama"
     model: str
-    categories: List[str] = Field(min_length=1)
+    categories: Tuple[str, ...] = Field(min_length=1)
     temperature: float = 0.0
     gpt_oss_reasoning: Literal["low", "medium", "high"] = "medium"
     max_content_length: int = 4000
@@ -199,8 +214,8 @@ class LabelTransform(BaseModel):
     max_consecutive_failures: int = Field(default=5, ge=1)
     system_prompt: Optional[str] = None
     user_prompt: Optional[str] = None
-    sender_rules: Dict[str, str] = {}  # full address or registered domain -> category
-    personal_domains: List[str] = []
+    sender_rules: Mapping[str, str] = {}  # full address or registered domain -> category
+    personal_domains: Tuple[str, ...] = ()
     sender_rules_file: Optional[str] = None  # relative to the config file
     llm_body_mode: Literal["none", "head", "full"] = "none"
     llm_body_head_lines: int = 20
@@ -210,13 +225,13 @@ class LabelTransform(BaseModel):
 class LabelLoad(_Strict):
     """What each category does to a message (see label.decision_for)."""
 
-    category_actions: Dict[str, List[Action]] = {}
-    default_actions: List[Action] = ["apply_label"]
-    category_tab_map: Dict[str, str] = {}
+    category_actions: Mapping[str, Tuple[Action, ...]] = {}
+    default_actions: Tuple[Action, ...] = ("apply_label",)
+    category_tab_map: Mapping[str, str] = {}
 
     @field_validator("category_tab_map")
     @classmethod
-    def _check_tabs(cls, value: Dict[str, str]) -> Dict[str, str]:
+    def _check_tabs(cls, value: Mapping[str, str]) -> Mapping[str, str]:
         bad = sorted(f"{c}: {t}" for c, t in value.items() if t not in TAB_TAGS)
         if bad:
             raise ValueError(f"unknown tab(s) {bad}; expected one of {sorted(TAB_TAGS)}")
@@ -271,7 +286,18 @@ class LabelConfig(_Strict):
         except ValidationError as e:
             raise ConfigError(f"Invalid config in {path!r}:\n{e}") from e
 
-        rules_source = load_sender_rules_file(config.transform, path)
+        # The models are frozen, so a sender_rules_file is merged into the raw
+        # transform block and the whole config is built again. The first build
+        # passed, so an error now can only come from the rules file's values.
+        rules_source = path
+        if config.transform.sender_rules_file:
+            rules, rules_source = read_sender_rules_file(config.transform.sender_rules_file, path)
+            pipeline = data["pipeline"]
+            try:
+                config = cls(**{**pipeline, "transform": {**pipeline["transform"], **rules}})
+            except ValidationError as e:
+                raise invalid_sender_rules_file(e, rules_source, path) from e
+
         check_sender_rule_values(config.transform, rules_source, path)
         return config
 

@@ -15,9 +15,10 @@ from pathlib import Path
 
 import pytest
 import yaml
+from pydantic import ValidationError
 
 from email_labeler.config import ConfigError
-from email_labeler.label_config import LabelConfig
+from email_labeler.label_config import LabelConfig, LabelEscalation, LabelPaths
 from email_labeler.pipeline import cli
 
 EXAMPLE = Path(__file__).parent.parent / "examples" / "label.yaml"
@@ -55,7 +56,7 @@ def test_minimal_config_loads_with_defaults(tmp_path):
     assert config.transform.llm_service == "ollama"
     assert config.transform.model == "qwen2.5:7b"
     assert config.transform.max_consecutive_failures == 5
-    assert config.load.default_actions == ["apply_label"]
+    assert config.load.default_actions == ("apply_label",)
     assert config.load.category_actions == {}
 
 
@@ -101,7 +102,94 @@ def test_sender_rules_file_is_loaded(tmp_path):
     data["pipeline"]["transform"]["sender_rules_file"] = "rules.yaml"
     config = load(tmp_path, data)
     assert config.transform.sender_rules == {"a@b.com": "main"}
-    assert config.transform.personal_domains == ["gmail.com"]
+    assert config.transform.personal_domains == ("gmail.com",)
+
+
+def test_sender_rules_file_replaces_inline_rules(tmp_path):
+    (tmp_path / "rules.yaml").write_text(yaml.safe_dump({"sender_rules": {"a@b.com": "main"}}))
+    data = minimal()
+    data["pipeline"]["transform"].update(
+        {
+            "sender_rules_file": "rules.yaml",
+            "sender_rules": {"x.com": "newsletter"},
+            "personal_domains": ["gmail.com"],
+        }
+    )
+    config = load(tmp_path, data)
+    assert config.transform.sender_rules == {"a@b.com": "main"}
+    assert config.transform.personal_domains == ()
+
+
+@pytest.mark.parametrize(
+    "rules",
+    [{"sender_rules": ["a@b.com"]}, {"personal_domains": {"gmail.com": 1}}],
+)
+def test_wrongly_typed_sender_rules_file_fails_naming_it(tmp_path, rules):
+    (tmp_path / "my_rules.yaml").write_text(yaml.safe_dump(rules))
+    data = minimal()
+    data["pipeline"]["transform"]["sender_rules_file"] = "my_rules.yaml"
+    with pytest.raises(ConfigError, match="Invalid sender_rules_file .*my_rules.yaml"):
+        load(tmp_path, data)
+
+
+def test_unknown_key_in_sender_rules_file_fails(tmp_path):
+    (tmp_path / "rules.yaml").write_text(yaml.safe_dump({"sender_rule": {}}))
+    data = minimal()
+    data["pipeline"]["transform"]["sender_rules_file"] = "rules.yaml"
+    with pytest.raises(ConfigError, match="sender_rule.*rules.yaml|rules.yaml.*sender_rule"):
+        load(tmp_path, data)
+
+
+def test_missing_sender_rules_file_fails(tmp_path):
+    data = minimal()
+    data["pipeline"]["transform"]["sender_rules_file"] = "gone.yaml"
+    with pytest.raises(ConfigError, match="gone.yaml"):
+        load(tmp_path, data)
+
+
+def test_bad_rule_value_in_sender_rules_file_names_it(tmp_path):
+    (tmp_path / "rules.yaml").write_text(yaml.safe_dump({"sender_rules": {"x.com": "spam"}}))
+    data = minimal()
+    data["pipeline"]["transform"]["sender_rules_file"] = "rules.yaml"
+    with pytest.raises(ConfigError, match=r"rules.yaml.*\n.*x.com: spam"):
+        load(tmp_path, data)
+
+
+# --- a loaded config is frozen -----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "section,field,value",
+    [
+        (None, "transform", None),
+        ("extract", "notmuch_query", "tag:x"),
+        ("transform", "model", "other"),
+        ("transform", "sender_rules", {}),
+        ("load", "default_actions", ("star",)),
+    ],
+)
+def test_loaded_config_refuses_assignment(tmp_path, section, field, value):
+    config = load(tmp_path, minimal())
+    target = getattr(config, section) if section else config
+    with pytest.raises(ValidationError, match="frozen"):
+        setattr(target, field, value)
+
+
+def test_escalation_and_paths_are_frozen():
+    with pytest.raises(ValidationError, match="frozen"):
+        LabelEscalation().enabled = False
+    with pytest.raises(ValidationError, match="frozen"):
+        LabelPaths().llm_log_file = "x"
+
+
+def test_loaded_collections_are_immutable(tmp_path):
+    data = minimal()
+    data["pipeline"]["load"] = {"category_actions": {"main": ["apply_label"]}}
+    config = load(tmp_path, data)
+    assert config.transform.categories == ("transaction", "newsletter", "main")
+    assert config.load.category_actions == {"main": ("apply_label",)}
+    with pytest.raises(AttributeError):
+        config.transform.categories.append("x")  # type: ignore[attr-defined]
 
 
 # --- unknown keys and bad values fail ----------------------------------------------

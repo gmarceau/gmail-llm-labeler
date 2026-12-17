@@ -89,7 +89,7 @@ def make_llm(config: LabelConfig, paths: Optional[PathConfig] = None) -> LLMServ
     its logs go; without it they go to config.py's import-time defaults."""
     t = config.transform
     return LLMService(
-        categories=t.categories,
+        categories=list(t.categories),
         max_content_length=t.max_content_length,
         service=t.llm_service,
         model=t.model,
