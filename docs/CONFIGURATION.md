@@ -1,13 +1,13 @@
 # Configuration Guide
 
-## The config of `gmail-llm`
-
-`gmail-llm label` (and `review-senders`, `validate-config`, `llm-log`) takes all its settings from the one file given with `--config`,
-read alone. Without `--config` it reads `config/default.yml` (in the repo)
-with `config/local.yml` (gitignored, optional) merged over it: a mapping in
-`local.yml` merges key by key, any other value replaces the default. Put your
-own settings in `config/local.yml`. `examples/label.yaml` is a small working
-file; USAGE_GUIDE.md describes the command.
+The four commands of `gmail-llm` (`label`, `review-senders`,
+`validate-config`, `llm-log`) share one config. With `--config FILE` they
+read that file alone. Without it they read `config/default.yml` (in the
+repo) with `config/local.yml` (gitignored, optional) merged over it: a
+mapping in `local.yml` merges key by key, any other value replaces the
+default. Put your own settings in `config/local.yml`. `examples/label.yaml`
+is a small working file; [USAGE_GUIDE.md](../USAGE_GUIDE.md) describes the
+commands.
 
 A value written `${VAR}` (the whole string) is read from the environment
 variable `VAR`; an unset or empty variable stops the command. No other
@@ -23,10 +23,10 @@ venv/bin/gmail-llm validate-config examples/label.yaml
 
 It prints `✓ Configuration file is valid: examples/label.yaml` and a short
 summary, and exits with code 0. For a wrong file it prints the error on
-standard error and exits with code 2. With no file named it checks `config/default.yml` plus
-`config/local.yml`.
+standard error and exits with code 2. With no file named it checks
+`config/default.yml` with `config/local.yml`.
 
-### The smallest file
+## The smallest file
 
 Three values are required. Everything else has a default.
 
@@ -39,7 +39,7 @@ pipeline:
     categories: ["newsletter", "main"]
 ```
 
-### Every key
+## Every key
 
 The file has two top-level blocks: `pipeline` (required) and `paths`
 (optional). `pipeline` has three blocks: `extract`, `transform` and `load`.
@@ -99,14 +99,10 @@ the value of a sender rule that is not in `transform.categories`.
 | `llm_log_file` | `~/.local/share/gmail-llm-labeler/logs/llm_interactions.json` | Each LLM answer. |
 | `error_log_file` | `~/.local/share/gmail-llm-labeler/logs/categorization_errors.log` | Each LLM failure. |
 
-The env vars `LLM_LOG_FILE` and `ERROR_LOG_FILE` are not read by `label`;
-write `llm_log_file: ${LLM_LOG_FILE}` to take a path from the environment.
-`sender_rules_file` is relative to the file given with `--config`, or to
-`config/` without one. `config/default.yml` points at `../sender_rules.yaml`
-(gitignored: it holds real addresses), so without `--config` the command
-fails until that file exists; an empty file is fine.
+Both logs hold message text, so keep them private. On Windows the default
+directory is `%LOCALAPPDATA%/gmail-llm-labeler/logs/`.
 
-### `extract.lieer_maildir`
+## `extract.lieer_maildir`
 
 lieer's Maildir: the directory where lieer keeps the Gmail mail. Required;
 there is no default. Only mail under this directory is read or tagged.
@@ -123,7 +119,7 @@ the setting is `me.gmail/mail`.
 The value must be a plain relative path. An absolute path, a `..` part, a
 double quote or one of `* ? [ ]` is refused when the config is loaded.
 
-### `extract.notmuch_query`
+## `extract.notmuch_query`
 
 Which mail to classify, as a notmuch query (see `notmuch-search-terms(7)`).
 The tool changes the query in two ways before it runs it:
@@ -141,28 +137,31 @@ tag:inbox and not tag:CHAOC and not tag:paton-family and not tag:main and not ta
 
 In words: mail in the inbox, minus two labels that are kept out of triage
 (`CHAOC` and `paton-family`). The five `not tag:` terms at the end name the
-category tags of the production config. They are no longer needed, since done
-mail is left out anyway, and they do no harm.
+category tags of `config/default.yml`. They change nothing, since done mail
+is left out anyway.
 
 If you do not have those two labels, `tag:inbox` is enough. Use `"*"` for all
 mail in lieer's Maildir. An empty query is an error.
 
-### `transform.openrouter`: the remote backend
+## `transform.sender_rules_file`
+
+The path is relative to the file given with `--config`, or to `config/`
+without one. `config/default.yml` points at `../sender_rules.yaml`, in the
+repo root. That file holds real addresses, so it is gitignored: never commit
+it. Without `--config` the commands fail until it exists; an empty file is
+fine.
+
+## `transform.openrouter`: the remote backend
 
 `label` has two LLM backends. ollama runs on your machine and is the
 default. openrouter is a paid service on the internet: the text of each
 message it classifies is sent there. USAGE_GUIDE.md lists what is sent.
 
-The config cannot choose openrouter. Only the flag does, for one run:
-
-```bash
-venv/bin/gmail-llm label --config examples/label.yaml --dry-run --backend openrouter
-```
-
-This is on purpose. A remote model reads your mail only when you start the
-run yourself. A config file is also what a scheduled run reads, so a file
-that names openrouter (`llm_service: openrouter`, or a `backend: openrouter`
-key under `transform`) is refused with exit code 2 and this message:
+The config cannot choose openrouter. Only the flag `--backend openrouter`
+does, for one run, so that a remote model reads your mail only when you
+start the run yourself. A file that names openrouter
+(`llm_service: openrouter`, or a `backend: openrouter` key under
+`transform`) is refused with exit code 2 and this message:
 
 ```
 remote backends run only on demand: pass --backend openrouter
@@ -192,11 +191,7 @@ prints `LLM: ollama (model: qwen2.5:7b)` for it.
   use it.
 - `openrouter.key_file`: the path of a file that holds the API key and
   nothing else. `~` is your home directory. Never write the key itself in a
-  config file. Keep the key file readable by you only:
-
-  ```bash
-  chmod 600 ~/.config/eca/openrouter.key
-  ```
+  config file. Keep the key file readable by you only (`chmod 600`).
 
 The key file is not read when the config is loaded, so `validate-config`
 does not check it. It is read each time a request goes out. A missing or
@@ -206,11 +201,11 @@ These settings of `transform` apply to both backends: `categories`,
 `temperature`, `timeout`, `max_consecutive_failures`, `max_content_length`,
 the sender rules, `llm_body_mode`, `escalation` and the two prompts.
 
-### Removed keys
+## Removed keys
 
-The old pipeline's config had keys that `label` does not use. A file that
-still has one is refused. The error names each such key in the file, with
-what to do instead (USAGE_GUIDE.md shows an example). Delete the key.
+Earlier versions of this tool read more keys. A file that still has one of
+them is refused. The error names each such key in the file, with what to do
+instead (USAGE_GUIDE.md shows an example). Delete the key.
 
 | Removed key | Instead |
 |-------------|---------|
@@ -228,16 +223,3 @@ what to do instead (USAGE_GUIDE.md shows an example). Delete the key.
 | `pipeline.extract.max_results` | The `--limit` flag. |
 | `pipeline.load.apply_labels` | Nothing. The category tag is always written: it marks a message done. |
 | `pipeline.load.create_missing_labels` | Nothing. notmuch tags need no creating. |
-
-
----
-
-## Environment and secrets
-
-The config is the only settings source: no `.env` file and no environment
-variable is read, except through `${VAR}` in the file. Paths default to
-`~/.local/share/gmail-llm-labeler/` (`%LOCALAPPDATA%/gmail-llm-labeler/` on
-Windows).
-
-- Never commit `sender_rules.yaml`; `.gitignore` excludes it.
-- The LLM logs hold message text: keep them private.

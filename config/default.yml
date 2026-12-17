@@ -1,5 +1,5 @@
-# The config of 'label' when no --config is given (misty-config cascade):
-# this file, with config/local.yml (gitignored, optional) deep-merged over it.
+# The config of gmail-llm when no --config is given:
+# this file, with config/local.yml (gitignored, optional) merged over it.
 # Put your own settings in config/local.yml, e.g.
 #
 #   pipeline:

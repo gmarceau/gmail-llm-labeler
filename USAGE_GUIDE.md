@@ -1,11 +1,20 @@
 # Gmail LLM Labeler - Usage Guide
 
-## `label`
-
 One command, `gmail-llm` (installed in `venv/bin` by `pip install -e .`),
-with four subcommands: `label`, `review-senders`, `validate-config` and
-`llm-log`. The Taskfile wraps the usual calls: `task run` (the scheduled
-run), `task dry-run`, `task review-senders`, `task validate-config`.
+with four subcommands:
+
+- `label` classifies mail and writes the result as notmuch tags.
+- `review-senders` lists the senders that no sender rule covers yet.
+- `validate-config` checks a config file (see "Config errors").
+- `llm-log` reads the LLM logs.
+
+The Taskfile wraps the usual calls: `task run` (the scheduled run),
+`task dry-run`, `task review-senders`, `task validate-config`.
+
+Every key of the config file is in
+[docs/CONFIGURATION.md](docs/CONFIGURATION.md).
+
+## `label`
 
 `label` classifies your mail and writes the result as notmuch tags. It finds
 the mail to classify with notmuch, picks a category for each message, and
@@ -28,11 +37,13 @@ venv/bin/gmail-llm label --config examples/label.yaml
 ```
 
 `examples/label.yaml` is a small config for this command. Before you use it
-on your own mail, set `extract.lieer_maildir` in it (see
-[docs/CONFIGURATION.md](docs/CONFIGURATION.md)). Without `--config`, `label`
-reads `config/default.yml` with your `config/local.yml` merged over it.
+on your own mail, set `extract.lieer_maildir` in it. Without `--config`,
+`label` reads `config/default.yml` with your `config/local.yml` merged over
+it.
 
-On the test database, with the test LLM, both commands print:
+The outputs in this guide come from the test database with the test LLM
+(both are described below), with lieer's Maildir at `me.gmail/mail`. There,
+both commands print:
 
 ```
 # main llm Package left at my door
@@ -79,7 +90,7 @@ venv/bin/python -m pytest tests/test_label_dry_run.py tests/test_label_apply.py 
 Today: 31 passed.
 
 Before handing off a change, run `task check`: ruff and `mypy --strict` on
-the files in the Taskfile's LABEL_PATH, then the whole test suite.
+the package and the tests, then the whole test suite.
 
 ### What it reads
 
@@ -173,8 +184,8 @@ database:
 venv/bin/gmail-llm label --config examples/label.yaml
 ```
 
-It prints nothing, asks the LLM nothing and exits with code 0. With `-v` it
-logs `label: 0 message(s) selected`.
+It prints no tag line, asks the LLM nothing and exits with code 0. On
+standard error it logs `label: 0 message(s) selected`.
 
 The example config's query is just `tag:inbox`. The "Weekly Digest" message
 above is in the inbox and already had the tag `newsletter`, so even the first
@@ -253,11 +264,13 @@ Configuration summary:
   Sender rules: 1
 ```
 
-It exits with code 0 for a valid file and 2 for a wrong one.
+It exits with code 0 for a valid file. For a wrong one it prints the error
+on standard error and exits with code 2. With no file named, it checks
+`config/default.yml` with `config/local.yml`.
 
-The config has the same shape as the old pipeline's file, but `label`
-dropped some of its keys. A file that still has one is refused, and the error
-names every such key and what to use instead. For example, this file:
+Earlier versions of this tool read more keys. A file that still has one of
+them is refused, and the error names every such key and what to use instead.
+For example, this file:
 
 ```yaml
 pipeline:
@@ -276,15 +289,19 @@ pipeline:
 gives:
 
 ```
-✗ Configuration file is invalid: Config file 'old.yaml' has key(s) that were removed; delete them:
+validate-config: error: invalid configuration in old.yaml: 1 validation error for LabelFile
+  Value error, key(s) that were removed; delete them:
   pipeline.dry_run (use the --dry-run flag)
   pipeline.extract.gmail_query (use pipeline.extract.notmuch_query)
   pipeline.extract.max_results (use the --limit flag)
-  pipeline.load.apply_labels (the category tag is always written: it marks a message done)
+  pipeline.load.apply_labels (the category tag is always written: it marks a message done) [type=value_error, input_value={'pipeline': {'dry_run': ...{'apply_labels': True}}}, input_type=dict]
+    For further information visit https://errors.pydantic.dev/2.14/v/value_error
 ```
 
-Delete the four keys and the file is valid. The full list of removed keys is
-in [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
+The bracket and the last line come from pydantic, the library that checks
+the file; you can ignore them. Delete the four keys and the file is valid.
+The full list of removed keys is in
+[docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 
 Other mistakes are refused the same way: a key that does not exist (a typo),
 a missing `lieer_maildir`, `model` or `categories`, an action or a tab that
@@ -390,7 +407,7 @@ pipeline:
 ```
 
 stops `label` and `validate-config` with exit code 2, before any mail is
-read. The error says:
+read. The error holds this line:
 
 ```
 remote backends run only on demand: pass --backend openrouter
@@ -414,26 +431,15 @@ with exit code 2.
 
 ### What else it writes
 
-Apart from the tags, only the LLM service's two log files: each LLM answer
-goes to `paths.llm_log_file` and each failure to
-`paths.error_log_file`, both from the config. Without a `paths:` block they
-go to `~/.local/share/gmail-llm-labeler/logs/`. The env vars `LLM_LOG_FILE`
-and `ERROR_LOG_FILE` are not read (write `${LLM_LOG_FILE}` in the file to use
-one). `--dry-run` writes these logs too. So does a run with
-`--backend openrouter`: the logs stay on your machine, and each entry holds
-the message text that was sent.
+Apart from the tags, only two log files: each LLM answer goes to
+`paths.llm_log_file` and each failure to `paths.error_log_file`, both from
+the config. Without a `paths:` block they go to
+`~/.local/share/gmail-llm-labeler/logs/`. `--dry-run` writes these logs too.
+So does a run with `--backend openrouter`: the logs stay on your machine, and
+each entry holds the message text that was sent. `llm-log` reads them back
+(see "`llm-log`" below).
 
-`gmail-llm llm-log` reads them back, from the same config's `paths:` (or
-`--config FILE`, or `--log FILE` / `--errors-log FILE`):
-
-```bash
-venv/bin/gmail-llm llm-log days          # per-day counts
-venv/bin/gmail-llm llm-log runs          # one line per run
-venv/bin/gmail-llm llm-log show --errors # the failures
-venv/bin/gmail-llm llm-log | jq .        # every record as a JSON line
-```
-
-It changes no message file and no Gmail label.
+`label` changes no message file and no Gmail label.
 
 ### Options
 
@@ -443,8 +449,9 @@ It changes no message file and no Gmail label.
 - `--backend ollama` or `--backend openrouter`: the LLM to ask. The default
   is `ollama`. See "The two LLM backends".
 - `--limit N`: classify at most N messages, the newest N.
-- `-v`: also log progress. Logs go to standard error, so the tag lines on
-  standard output stay clean.
+- `-v`: log more; `-vv` logs every detail. Without it, `label` logs how many
+  messages it selected and each failure. Logs go to standard error, so the
+  tag lines on standard output stay clean.
 
 ```bash
 venv/bin/gmail-llm label --config examples/label.yaml --dry-run --limit 2
@@ -481,8 +488,8 @@ with code 2.
   ```
 
   On the test database it prints `8`.
-- **`Config file ... has key(s) that were removed`** or **`Invalid config`**,
-  exit code 2: see "Config errors" above.
+- **`invalid configuration in ...`** or **`... does not exist`**, exit
+  code 2: the config file is wrong or missing. See "Config errors" above.
 - **`notmuch not found on PATH`**, exit code 2.
 - **`cannot classify ...`**: the LLM failed on that message. The message is
   skipped, the others are still tagged, and the exit code is 1.
@@ -580,7 +587,7 @@ These tests build the test database and check the command:
 venv/bin/python -m pytest tests/test_review_senders.py
 ```
 
-Today: 27 passed.
+Today: 20 passed.
 
 ### Which mail it lists
 
@@ -700,7 +707,41 @@ Every error is printed on standard error with exit code 2.
 - Other config errors and `notmuch not found on PATH` are the same as for
   `label`.
 
----
+## `llm-log`
+
+`llm-log` reads the two log files that `label` writes (see "What else it
+writes"). It only reads. It finds the files through the `paths:` block of the
+same config as `label`.
+
+```bash
+venv/bin/gmail-llm llm-log days          # per-day counts
+venv/bin/gmail-llm llm-log runs          # one line per run
+venv/bin/gmail-llm llm-log show --errors # the failures
+venv/bin/gmail-llm llm-log | jq .        # every record as a JSON line
+```
+
+After one `label` run on the test database, `days` prints (with the day of
+the run):
+
+```
+2026-12-17  real=7  test=0
+    main=4, transaction=1, marketing=1, cold-outreach=1
+```
+
+The count is 7 LLM calls: one for each of six messages, and a second one for
+the escalated message. The message a sender rule decides asks no LLM.
+
+To read other files, put the options before the subcommand: `--config FILE`
+for another config, or `--log FILE` and `--errors-log FILE` for the two files
+themselves.
+
+```bash
+venv/bin/gmail-llm llm-log --config examples/label.yaml days
+```
+
+A log file that does not exist yet stops the command with
+`log file not found: ...`. The error log appears at the first failure, so
+`show --errors` says this until then.
 
 ## Ollama
 

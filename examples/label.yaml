@@ -1,11 +1,11 @@
-# A small config for 'label' (the notmuch tool).
+# A small config for gmail-llm.
 #
 #   venv/bin/gmail-llm label --config examples/label.yaml --dry-run
 #   venv/bin/gmail-llm label --config examples/label.yaml
 #
-# The command reads mail through notmuch, asks the LLM for a category, and
+# 'label' reads mail through notmuch, asks the LLM for a category, and
 # writes the tags with notmuch. With --dry-run it only prints them.
-# See USAGE_GUIDE.md for the command and docs/CONFIGURATION.md for every key.
+# See USAGE_GUIDE.md for the commands and docs/CONFIGURATION.md for every key.
 pipeline:
   extract:
     # lieer's Maildir, relative to notmuch's database.path
