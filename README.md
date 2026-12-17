@@ -1,6 +1,6 @@
 # Gmail LLM Labeler
 
-An intelligent Gmail email labeling system that uses Large Language Models (LLMs) to automatically categorize and label emails.
+A Gmail email labeling system that uses Large Language Models (LLMs) to automatically categorize and label emails.
 
 ## Prerequisites
 
@@ -15,7 +15,7 @@ Before you begin, you'll need:
 
 ## Installation
 
-### For Development
+### For development
 
 ```bash
 # Clone the repository
@@ -30,7 +30,7 @@ source venv/bin/activate  # On Windows: venv\Scripts\activate
 pip install -e ".[dev]"
 ```
 
-### For Production
+### For production
 
 ```bash
 pip install .
@@ -88,7 +88,7 @@ pytest
 pytest tests/test_label_config.py
 ```
 
-## Project Structure
+## Project structure
 
 ```
 gmail-llm-labeler/
