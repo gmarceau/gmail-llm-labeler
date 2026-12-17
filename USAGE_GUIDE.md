@@ -17,6 +17,7 @@ With `--dry-run` it prints the same tag changes and writes nothing.
 
 Run from the repo root. You need `notmuch` on your PATH, a notmuch database
 that holds lieer's Maildir, and ollama with the model named in the config.
+(To ask a remote model instead, for one run, see "The two LLM backends".)
 
 Look first, then write:
 
@@ -284,6 +285,127 @@ a missing `lieer_maildir`, `model` or `categories`, an action or a tab that
 does not exist, and actions, tabs or sender rules for a category that is not
 in `transform.categories`.
 
+### The two LLM backends
+
+`label` can ask one of two LLMs:
+
+- **ollama**, the default. It runs on your machine, and no mail leaves it.
+- **openrouter**, a paid service on the internet. The text of each message it
+  classifies is sent to OpenRouter.
+
+Only the flag `--backend openrouter` picks openrouter. A remote model reads
+your mail only when you start the run yourself, for that one run. No config
+file can choose it, so a scheduled run can never send mail out by mistake.
+Without the flag, `label` asks ollama.
+
+Try it with `--dry-run` first. It asks OpenRouter (and is billed) but writes
+no tag:
+
+```bash
+venv/bin/python -m email_labeler.pipeline.cli label --config examples/label.yaml --dry-run --backend openrouter
+```
+
+On the test database, with the fake server in OpenRouter's place and a
+made-up key, it prints the same 14 lines as the run with ollama (see "Run
+it"), and sends 7 requests. Add `--limit 2` to send only two:
+
+```bash
+venv/bin/python -m email_labeler.pipeline.cli label --config examples/label.yaml --dry-run --backend openrouter --limit 2
+```
+
+```
+# main llm Package left at my door
++main +personal -- id:bad-filename@corpus.test
+# main llm Notes from today
++main +personal -- id:two-files@corpus.test
+```
+
+Drop `--dry-run` to write the tags. The rest of the run is the same as with
+ollama: the sender rules, the escalation, the tags, the exit codes.
+
+**The key.** OpenRouter needs an API key. `label` reads it from a file that
+holds the key and nothing else. The config gives the path of that file,
+never the key itself. The default path is `~/.config/eca/openrouter.key`;
+change it with `transform.openrouter.key_file`. Keep the file readable by
+you only:
+
+```bash
+chmod 600 ~/.config/eca/openrouter.key
+```
+
+The key is read when a request goes out. It is sent to OpenRouter in the
+request and is never printed or logged.
+
+**The model.** `transform.openrouter.model` names it, as an OpenRouter slug.
+The default is `z-ai/glm-5.3-flash`. `transform.model` is the ollama model;
+openrouter does not use it.
+
+**What is sent to OpenRouter.** One request per message that needs the LLM,
+and a second one when the message is escalated. A message matched by a
+sender rule sends nothing. A request holds:
+
+- the prompt, with the list of your category names;
+- the message's `Subject` and `From`;
+- these headers, when the message has them: `List-Unsubscribe`,
+  `List-Unsubscribe-Post`, `List-Id`, `Precedence`, `Auto-Submitted`,
+  `X-Mailer`, `Feedback-Id`, `Reply-To`, `Return-Path`, `Sender`;
+- for a company sender with no rule, a few lines of facts worked out from
+  the sender and the subject, under the word `Signals`;
+- the model name.
+
+The body is not sent in the first request. The second request, for an
+escalated message, adds the first 10 lines of the body as plain text
+(`escalation.body_head_lines`). If you set `llm_body_mode` to `head` or
+`full`, every request carries that much of the body. No other header, no
+attachment and no other message is sent.
+
+For example, this is the mail part of the request for the "48-hour sale"
+message of the test database:
+
+```
+Subject: 48-hour sale: 30% off everything
+From: Shop Deals <deals@shop-deals.example>
+List-Unsubscribe: <https://example.invalid/unsub>
+List-Unsubscribe-Post: List-Unsubscribe=One-Click
+Precedence: bulk
+Feedback-Id: campaign42:shop-deals:example
+```
+
+**A config file that names openrouter is refused.** This file:
+
+```yaml
+pipeline:
+  extract:
+    lieer_maildir: me.gmail/mail
+  transform:
+    llm_service: openrouter
+    model: "qwen2.5:7b"
+    categories: ["newsletter", "main"]
+```
+
+stops `label` and `validate-config` with exit code 2, before any mail is
+read. The error says:
+
+```
+remote backends run only on demand: pass --backend openrouter
+```
+
+Take the line out of the file (or write `llm_service: ollama`) and pass the
+flag when you want openrouter. The flag does not get around the check: the
+file is refused with it too.
+
+**When the key file is missing or empty.** No request is sent. Each message
+that needs the LLM fails with
+
+```
+cannot read the openrouter key file /home/you/.config/eca/openrouter.key: No such file or directory
+```
+
+or `the openrouter key file ... is empty`. The run then ends like any run
+with a failing LLM (see "When the LLM is down"): on the test database it
+prints the one message a sender rule decides and stops at the fifth failure
+with exit code 2.
+
 ### What else it writes
 
 Apart from the tags, only the LLM service's two log files, as in the legacy
@@ -291,14 +413,19 @@ pipeline: each LLM answer goes to `paths.llm_log_file` and each failure to
 `paths.error_log_file`, both from the config. Without a `paths:` block they
 go to `~/.local/share/gmail-llm-labeler/logs/`. The env vars `LLM_LOG_FILE`
 and `ERROR_LOG_FILE` are not read (write `${LLM_LOG_FILE}` in the file to use
-one). `--dry-run` writes these logs too.
+one). `--dry-run` writes these logs too. So does a run with
+`--backend openrouter`: the logs stay on your machine, and each entry holds
+the message text that was sent.
 
 It changes no message file and no Gmail label.
 
 ### Options
 
-- `--config FILE` (or `-c`): the config file. Required.
+- `--config FILE` (or `-c`): the config file. Without it, `label` reads
+  `config/default.yml` and `config/local.yml`.
 - `--dry-run`: print the tag lines and write no tag.
+- `--backend ollama` or `--backend openrouter`: the LLM to ask. The default
+  is `ollama`. See "The two LLM backends".
 - `--limit N`: classify at most N messages, the newest N.
 - `-v`: also log progress. Logs go to standard error, so the tag lines on
   standard output stay clean.
@@ -345,6 +472,11 @@ with code 2.
   skipped, the others are still tagged, and the exit code is 1.
 - **`stopped after 5 consecutive failures`**, exit code 2: see "When the LLM
   is down" above. Start ollama and run the command again.
+- **`remote backends run only on demand: pass --backend openrouter`**, exit
+  code 2: the config file names openrouter. See "The two LLM backends".
+- **`cannot read the openrouter key file ...`** or **`the openrouter key
+  file ... is empty`**: put the key in that file, or set
+  `transform.openrouter.key_file` to where it is.
 - **`notmuch tag` fails**: the run stops at once with exit code 2 and asks
   the LLM nothing more. The message being written keeps no category tag, so
   the next run picks it up.

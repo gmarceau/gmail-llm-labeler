@@ -59,8 +59,10 @@ The file has two top-level blocks: `pipeline` (required) and `paths`
 
 | Key | Default | Meaning |
 |-----|---------|---------|
-| `llm_service` | `ollama` | The LLM backend. `ollama` is the only value. |
+| `llm_service` | `ollama` | The LLM backend of the file. `ollama` is the only value; `openrouter` is refused (see `transform.openrouter` below). |
 | `model` | required | The ollama model name, for example `qwen2.5:7b`. |
+| `openrouter.model` | `z-ai/glm-5.3-flash` | The model `--backend openrouter` asks, as an OpenRouter slug. |
+| `openrouter.key_file` | `~/.config/eca/openrouter.key` | The file that holds the OpenRouter API key. The path, never the key. |
 | `categories` | required | The category names, at least one. The LLM picks one of them, and its name is the tag. |
 | `temperature` | `0.0` | The LLM sampling temperature. |
 | `timeout` | `30` | Seconds to wait for one LLM answer. |
@@ -145,6 +147,65 @@ mail is left out anyway, and they do no harm.
 
 If you do not have those two labels, `tag:inbox` is enough. Use `"*"` for all
 mail in lieer's Maildir. An empty query is an error.
+
+### `transform.openrouter`: the remote backend
+
+`label` has two LLM backends. ollama runs on your machine and is the
+default. openrouter is a paid service on the internet: the text of each
+message it classifies is sent there. USAGE_GUIDE.md lists what is sent.
+
+The config cannot choose openrouter. Only the flag does, for one run:
+
+```bash
+venv/bin/python -m email_labeler.pipeline.cli label --config examples/label.yaml --dry-run --backend openrouter
+```
+
+This is on purpose. A remote model reads your mail only when you start the
+run yourself. A config file is also what a scheduled run reads, so a file
+that names openrouter (`llm_service: openrouter`, or a `backend: openrouter`
+key under `transform`) is refused with exit code 2 and this message:
+
+```
+remote backends run only on demand: pass --backend openrouter
+```
+
+What the config does hold is how to call openrouter when the flag asks for
+it. Both keys are optional:
+
+```yaml
+pipeline:
+  extract:
+    lieer_maildir: me.gmail/mail
+  transform:
+    model: "qwen2.5:7b"
+    categories: ["newsletter", "main"]
+    openrouter:
+      model: z-ai/glm-5.3-flash
+      key_file: ~/.config/eca/openrouter.key
+```
+
+The file above is valid, and its backend is still ollama: `validate-config`
+prints `LLM: ollama (model: qwen2.5:7b)` for it.
+
+- `openrouter.model`: the model to ask, as an OpenRouter slug. The default
+  is `z-ai/glm-5.3-flash`, checked against OpenRouter's model list on
+  2026-12-17. `transform.model` stays the ollama model; openrouter does not
+  use it.
+- `openrouter.key_file`: the path of a file that holds the API key and
+  nothing else. `~` is your home directory. Never write the key itself in a
+  config file. Keep the key file readable by you only:
+
+  ```bash
+  chmod 600 ~/.config/eca/openrouter.key
+  ```
+
+The key file is not read when the config is loaded, so `validate-config`
+does not check it. It is read each time a request goes out. A missing or
+empty file fails each message with an error that names the file.
+
+These settings of `transform` apply to both backends: `categories`,
+`temperature`, `timeout`, `max_consecutive_failures`, `max_content_length`,
+the sender rules, `llm_body_mode`, `escalation` and the two prompts.
 
 ### Removed keys
 
