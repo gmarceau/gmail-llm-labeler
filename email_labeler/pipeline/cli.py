@@ -15,9 +15,9 @@ import yaml
 from .. import label as label_module
 from ..config import PathConfig
 from ..database import EmailDatabase
+from ..errors import CLIError
 from ..gmail_utils import extract_address, extract_domain
 from ..label_config import default_config_dir, load_label_file
-from ..notmuch_mail import NotmuchError
 from .config import PipelineConfig
 from .orchestrator import EmailPipeline
 
@@ -315,12 +315,9 @@ def generate_config(args):
 
 
 def validate_config(args):
-    """Check a config file for 'label'. Exit 0 if valid, 1 if not."""
-    try:
-        config = load_label_file(args.config).pipeline
-    except misty_config.ConfigError as e:
-        print(f"✗ Configuration file is invalid: {e}", file=sys.stderr)
-        return 1
+    """Check a config file for 'label'. Exit 0 if valid; an invalid file raises
+    misty_config.ConfigError, which main() reports with exit 2."""
+    config = load_label_file(args.config).pipeline
     t = config.transform
     print(f"✓ Configuration file is valid: {args.config or default_config_dir()}")
     print("\nConfiguration summary:")
@@ -386,18 +383,18 @@ def show_metrics(args):
 
 
 def label(args):
-    """'label': the notmuch path. Writes the tags; --dry-run only prints them."""
-    try:
-        loaded = load_label_file(args.config)
-        # The LLM logs go to this config's paths:, not the CONFIG_FILE env var's.
-        failures = label_module.run(
-            loaded.pipeline, args.limit, sys.stdout, dry_run=args.dry_run, paths=loaded.paths
-        )
-    except (
-        misty_config.ConfigError, NotmuchError, ValueError, label_module.TooManyFailures
-    ) as e:
-        _log.error(f"label: {e}")
-        return 1
+    """'label': the notmuch path. Writes the tags; --dry-run only prints them.
+
+    Returns 0 when every message got its tags, 1 when the run finished but some
+    messages could not be classified (left untagged for the next run). A run
+    that cannot do its job (bad config, notmuch failing, too many failures in a
+    row) raises a CLIError, which main() reports with exit 2.
+    """
+    loaded = load_label_file(args.config)
+    # The LLM logs go to this config's paths:, not the CONFIG_FILE env var's.
+    failures = label_module.run(
+        loaded.pipeline, args.limit, sys.stdout, dry_run=args.dry_run, paths=loaded.paths
+    )
     if failures:
         _log.error(f"label: {failures} message(s) could not be classified")
         return 1
@@ -472,6 +469,14 @@ def review_senders(args):
     return 0
 
 
+# The commands of the notmuch path: they raise CLIError (or a
+# misty_config.ConfigError) and main() turns it into stderr and exit 2. The old
+# run/run-stage commands keep their own handling until the cutover.
+CLI_ERROR_COMMANDS = {
+    "label": label,
+    "validate-config": validate_config,
+}
+
 RUN_LOG_RETENTION_DAYS = 14
 
 
@@ -520,12 +525,14 @@ def main():
         return run_stage(args)
     elif args.command == "generate-config":
         return generate_config(args)
-    elif args.command == "validate-config":
-        return validate_config(args)
+    elif args.command in CLI_ERROR_COMMANDS:
+        try:
+            return CLI_ERROR_COMMANDS[args.command](args)
+        except (CLIError, misty_config.ConfigError) as e:
+            print(f"{args.command}: error: {e}", file=sys.stderr)
+            return 2
     elif args.command == "show-metrics":
         return show_metrics(args)
-    elif args.command == "label":
-        return label(args)
     elif args.command == "review-senders":
         return review_senders(args)
     else:

@@ -186,13 +186,13 @@ tag. The next run picks it up too.
 One failed message is skipped: the command logs `cannot classify ...`, goes
 on with the others, and exits with code 1 at the end.
 
-Five failures in a row stop the run. The command logs
+Five failures in a row stop the run. The command prints on standard error
 
 ```
-label: stopped after 5 consecutive failures (transform.max_consecutive_failures); the remaining message(s) are left for the next run
+label: error: stopped after 5 consecutive failures (transform.max_consecutive_failures); the remaining message(s) are left for the next run
 ```
 
-and exits with code 1. The number is `transform.max_consecutive_failures`
+and exits with code 2. The number is `transform.max_consecutive_failures`
 (default 5, at least 1).
 
 - Messages written before the stop keep their tags.
@@ -209,16 +209,23 @@ message, the one a sender rule decides, and stops at the fifth failure:
 +newsletter +forums -- id:sender-rule@corpus.test
 ```
 
-The exit code is what a calling script should check. Code 0 means every
-selected message was tagged. Code 1 means at least one was not, or the run
-stopped; the cause is in the log on standard error. A cycle script that runs
-`label` and then `gmi push` can still push after code 1, since the tags that
-were written are good, but it should report the failure.
+The exit code is what a calling script should check:
+
+- **0**: every selected message was tagged.
+- **1**: the run finished, but at least one message could not be
+  classified. It has no category tag and the next run tries it again.
+- **2**: the run could not do its job: a config error, notmuch missing or
+  failing, or the run stopped after too many failures in a row. The cause is
+  printed on standard error as `label: error: ...`.
+
+A cycle script that runs `label` and then `gmi push` can still push after
+code 1 or 2, since the tags that were written are good. It should warn on 1
+and alert on 2.
 
 ### Config errors
 
 The whole config is checked before any mail is read. A wrong file stops the
-command with exit code 1 and writes no tag. `validate-config` runs the same
+command with exit code 2 and writes no tag. `validate-config` runs the same
 check alone:
 
 ```bash
@@ -235,7 +242,7 @@ Configuration summary:
   Sender rules: 1
 ```
 
-It exits with code 0 for a valid file and 1 for a wrong one.
+It exits with code 0 for a valid file and 2 for a wrong one.
 
 The config has the same shape as the legacy pipeline's file, but `label`
 dropped some of its keys. A file that still has one is refused, and the error
@@ -312,7 +319,8 @@ Maildir and ignores the rest. The file name itself does not matter: a file
 that is not named the way lieer names files is read like any other, and the
 message is known by its notmuch message id. If notmuch is missing or fails,
 if a file cannot be read, or if a message has no file under lieer's Maildir,
-the command logs the cause, writes no tag and exits with code 1.
+the command prints the cause on standard error, writes no tag and exits
+with code 2.
 
 ### When something goes wrong
 
@@ -327,13 +335,13 @@ the command logs the cause, writes no tag and exits with code 1.
 
   On the test database it prints `8`.
 - **`Config file ... has key(s) that were removed`** or **`Invalid config`**,
-  exit code 1: see "Config errors" above.
-- **`notmuch not found on PATH`**, exit code 1.
+  exit code 2: see "Config errors" above.
+- **`notmuch not found on PATH`**, exit code 2.
 - **`cannot classify ...`**: the LLM failed on that message. The message is
   skipped, the others are still tagged, and the exit code is 1.
-- **`stopped after 5 consecutive failures`**, exit code 1: see "When the LLM
+- **`stopped after 5 consecutive failures`**, exit code 2: see "When the LLM
   is down" above. Start ollama and run the command again.
-- **`notmuch tag` fails**: the run stops at once with exit code 1 and asks
+- **`notmuch tag` fails**: the run stops at once with exit code 2 and asks
   the LLM nothing more. The message being written keeps no category tag, so
   the next run picks it up.
 

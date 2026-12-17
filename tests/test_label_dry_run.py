@@ -29,9 +29,16 @@ pytestmark = pytest.mark.notmuch
 
 
 def run_cli(monkeypatch, capsys, *args):
+    code, out, _ = run_cli_err(monkeypatch, capsys, *args)
+    return code, out
+
+
+def run_cli_err(monkeypatch, capsys, *args):
+    """Like run_cli, with stderr too: where the entry point prints a CLIError."""
     monkeypatch.setattr(sys, "argv", ["gmail-pipeline", *args])
     code = cli.main()
-    return code, capsys.readouterr().out
+    captured = capsys.readouterr()
+    return code, captured.out, captured.err
 
 
 def _newest_first(keys):
@@ -84,20 +91,41 @@ def test_label_dry_run_limit_counts_messages(notmuch_db, ollama, config_file, mo
     assert out.splitlines() == full[:4]  # two messages, two lines each
 
 
-def test_label_needs_lieer_maildir(
-    notmuch_db, ollama, config_file, monkeypatch, capsys, caplog
-):
+def test_label_needs_lieer_maildir(notmuch_db, ollama, config_file, monkeypatch, capsys):
     data = yaml.safe_load(config_file.read_text())
     del data["pipeline"]["extract"]["lieer_maildir"]
     config_file.write_text(yaml.safe_dump(data))
-    code, out = run_cli(monkeypatch, capsys, "label", "--config", str(config_file), "--dry-run")
-    assert code != 0
+    code, out, err = run_cli_err(
+        monkeypatch, capsys, "label", "--config", str(config_file), "--dry-run"
+    )
+    assert code == 2  # a config error: the run could not do its job
     assert out == ""
-    assert "lieer_maildir" in caplog.text
+    assert "lieer_maildir" in err
     assert ollama.request_count == 0
 
 
-def test_llm_failure_skips_that_message_and_exits_nonzero(
+def test_label_without_notmuch_exits_2(notmuch_db, ollama, config_file, monkeypatch, capsys):
+    monkeypatch.setenv("PATH", "/nonexistent")
+    code, out, err = run_cli_err(
+        monkeypatch, capsys, "label", "--config", str(config_file), "--dry-run"
+    )
+    assert code == 2
+    assert out == ""
+    assert "notmuch not found" in err
+    assert ollama.request_count == 0
+
+
+def test_label_errors_are_cli_errors():
+    from email_labeler.config import ConfigError
+    from email_labeler.errors import CLIError
+    from email_labeler.label import TooManyFailures
+    from email_labeler.notmuch_mail import NotmuchError
+
+    for error in (ConfigError, NotmuchError, TooManyFailures):
+        assert issubclass(error, CLIError)
+
+
+def test_llm_failure_skips_that_message_and_exits_1(
     notmuch_db, ollama, config_file, monkeypatch, capsys
 ):
     from tests.helpers.fake_llm import FakeReply

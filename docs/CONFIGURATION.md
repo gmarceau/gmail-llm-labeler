@@ -19,15 +19,15 @@ environment variable changes the config.
 
 The file is checked in full before any mail is read. A key that is not listed
 here, a value of the wrong type or a missing required value stops the command
-with exit code 1. Check a file without running anything:
+with exit code 2. Check a file without running anything:
 
 ```bash
 venv/bin/python -m email_labeler.pipeline.cli validate-config examples/label.yaml
 ```
 
 It prints `✓ Configuration file is valid: examples/label.yaml` and a short
-summary, and exits with code 0. For a wrong file it prints the error and
-exits with code 1. With no file named it checks `config/default.yml` plus
+summary, and exits with code 0. For a wrong file it prints the error on
+standard error and exits with code 2. With no file named it checks `config/default.yml` plus
 `config/local.yml`.
 
 ### The smallest file

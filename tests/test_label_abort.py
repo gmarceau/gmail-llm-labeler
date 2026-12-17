@@ -18,7 +18,7 @@ import yaml
 from email_labeler.label_config import LabelTransform
 from tests.helpers.corpus import CORPUS
 from tests.helpers.fake_llm import FakeReply
-from tests.test_label_dry_run import run_cli
+from tests.test_label_dry_run import run_cli, run_cli_err
 
 pytestmark = pytest.mark.notmuch
 
@@ -58,16 +58,16 @@ def test_must_be_at_least_one():
 
 
 def test_abort_keeps_earlier_successes_and_leaves_the_rest(
-    notmuch_db, ollama, config_n2, monkeypatch, capsys, caplog
+    notmuch_db, ollama, config_n2, monkeypatch, capsys
 ):
     before = {key: notmuch_db.tags(key) for key in CORPUS}
     ollama.script(["main"])  # bad_filename succeeds
     ollama.answer_by(lambda _: FAIL)  # then the LLM is down
 
-    code, out = run_cli(monkeypatch, capsys, "label", "--config", str(config_n2))
+    code, out, err = run_cli_err(monkeypatch, capsys, "label", "--config", str(config_n2))
 
-    assert code != 0
-    assert "2 consecutive" in caplog.text
+    assert code == 2  # stopped: the run could not do its job
+    assert "2 consecutive" in err
     assert _labeled(notmuch_db, before) == {"bad_filename"}
     assert "main" in notmuch_db.tags("bad_filename")
     assert out.count("-- id:") == 1  # only what it wrote
@@ -80,20 +80,20 @@ def test_isolated_failures_do_not_abort(notmuch_db, ollama, config_n2, monkeypat
 
     code, _ = run_cli(monkeypatch, capsys, "label", "--config", str(config_n2))
 
-    assert code != 0  # a failure is still reported
+    assert code == 1  # finished, but some mail is left untagged
     assert _labeled(notmuch_db, before) == set(ORDER) - {"bad_filename", "transaction"}
 
 
 def test_a_sender_rule_does_not_reset_the_streak(
-    notmuch_db, ollama, config_n2, monkeypatch, capsys, caplog
+    notmuch_db, ollama, config_n2, monkeypatch, capsys
 ):
     before = {key: notmuch_db.tags(key) for key in CORPUS}
     ollama.script(["main", "main", "transaction", FAIL])  # tab_routed fails
     ollama.answer_by(lambda _: FAIL)  # cold_outreach fails too, after the rule message
 
-    code, _ = run_cli(monkeypatch, capsys, "label", "--config", str(config_n2))
+    code, _, err = run_cli_err(monkeypatch, capsys, "label", "--config", str(config_n2))
 
-    assert code != 0
-    assert "2 consecutive" in caplog.text
+    assert code == 2
+    assert "2 consecutive" in err
     # personal (after cold_outreach) is left for the next run
     assert _labeled(notmuch_db, before) == {"bad_filename", "two_files", "transaction", "sender_rule"}

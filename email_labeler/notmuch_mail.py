@@ -17,12 +17,13 @@ from email.parser import BytesParser
 from pathlib import Path, PurePosixPath
 from typing import Any, Dict, Iterable, List, Optional
 
+from .errors import CLIError
 from .gmail_utils import CLASSIFICATION_HEADER_NAMES
 
 Record = Dict[str, Any]
 
 
-class NotmuchError(RuntimeError):
+class NotmuchError(CLIError, RuntimeError):
     """notmuch is missing or failed, or a message file cannot be read."""
 
 

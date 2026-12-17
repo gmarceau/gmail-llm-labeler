@@ -31,6 +31,7 @@ from plumbum import local
 
 from .classify import classify_email
 from .config import ConfigError, get_default_log_dir
+from .errors import CLIError
 from .label_config import LabelConfig, LabelLoad, LabelPaths
 from .llm_service import LLMService
 from .notmuch_mail import apply, search
@@ -39,7 +40,7 @@ from .tag_lines import TagDecision, render
 
 logger = logging.getLogger(__name__)
 
-class TooManyFailures(Exception):
+class TooManyFailures(CLIError):
     """The run stopped after too many classifications failed in a row."""
 
 

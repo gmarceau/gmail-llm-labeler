@@ -16,7 +16,7 @@ from email_labeler.notmuch_mail import NotmuchError, apply
 from email_labeler.tag_lines import TAB_TAGS
 from tests.helpers.corpus import CORPUS
 from tests.test_golden_decisions import GOLDEN_FILE
-from tests.test_label_dry_run import GOLDEN_DRY_RUN, run_cli
+from tests.test_label_dry_run import GOLDEN_DRY_RUN, run_cli, run_cli_err
 
 pytestmark = pytest.mark.notmuch
 
@@ -78,14 +78,14 @@ def test_label_cold_outreach_is_labeled_and_archived(
 
 
 def test_label_stops_when_notmuch_tag_fails_and_marks_nothing_done(
-    notmuch_db, ollama, config_file, tmp_path, monkeypatch, capsys, caplog
+    notmuch_db, ollama, config_file, tmp_path, monkeypatch, capsys
 ):
     before = notmuch_db.run("dump")
     monkeypatch.setenv("PATH", str(_fake_notmuch(tmp_path, notmuch_db.binary, fail_on="tag")))
 
-    code, _ = run_cli(monkeypatch, capsys, "label", "--config", str(config_file))
-    assert code != 0
-    assert "database is locked" in caplog.text
+    code, _, err = run_cli_err(monkeypatch, capsys, "label", "--config", str(config_file))
+    assert code == 2
+    assert "database is locked" in err
     assert notmuch_db.run("dump") == before
     assert ollama.request_count == 1  # stopped at the first message, no more LLM calls
 

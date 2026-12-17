@@ -10,17 +10,19 @@ import yaml
 from dotenv import load_dotenv
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from .errors import CLIError
+
 # Load environment variables
 load_dotenv()
 
 
-class ConfigError(misty_config.ConfigError, ValueError):
+class ConfigError(CLIError, misty_config.ConfigError, ValueError):
     """Raised when a config file is missing, malformed, or has unknown keys or
     invalid values (e.g. a typo'd ``paths:`` key, or sender rules whose values
     are not configured categories). Shared by PathConfig (the CONFIG_FILE/env
     entry point) and PipelineConfig.from_yaml. A misty_config.ConfigError, so
     the helpers 'label' shares with the old pipeline raise the one error type
-    the label config raises."""
+    the label config raises. A CLIError, so the entry point exits 2 on it."""
 
 
 def get_default_data_dir() -> Path:

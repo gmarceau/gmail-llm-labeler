@@ -418,19 +418,19 @@ def test_validate_config_ok_exits_0(tmp_path, monkeypatch, capsys):
     assert "valid" in out.out
 
 
-def test_validate_config_unknown_key_exits_1(tmp_path, monkeypatch, capsys):
+def test_validate_config_unknown_key_exits_2(tmp_path, monkeypatch, capsys):
     data = minimal()
     data["pipeline"]["transform"]["modle"] = "x"
     code, out = validate(monkeypatch, capsys, write(tmp_path, data))
-    assert code == 1
+    assert code == 2
     assert "modle" in out.err
 
 
-def test_validate_config_removed_key_exits_1(tmp_path, monkeypatch, capsys):
+def test_validate_config_removed_key_exits_2(tmp_path, monkeypatch, capsys):
     data = minimal()
     data["pipeline"]["sync"] = {}
     code, out = validate(monkeypatch, capsys, write(tmp_path, data))
-    assert code == 1
+    assert code == 2
     assert "pipeline.sync" in out.err
     assert "removed" in out.err
 
@@ -446,7 +446,7 @@ def test_validate_config_without_a_file_reads_the_cascade(tmp_path, monkeypatch,
     assert "from-local" in out.out
 
 
-def test_validate_config_missing_file_exits_1(tmp_path, monkeypatch, capsys):
+def test_validate_config_missing_file_exits_2(tmp_path, monkeypatch, capsys):
     code, out = validate(monkeypatch, capsys, tmp_path / "nope.yaml")
-    assert code == 1
+    assert code == 2
     assert "nope.yaml" in out.err
