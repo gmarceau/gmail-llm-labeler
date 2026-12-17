@@ -1,0 +1,283 @@
+"""The config of 'label': one pydantic model, checked in full at load.
+
+Same file shape as the old pipeline config (a `paths:` block and a `pipeline:`
+block with extract, transform and load), with only the settings 'label' uses,
+under the same key names:
+
+    paths:     llm_log_file, error_log_file
+    extract:   lieer_maildir (required), notmuch_query
+    transform: llm_service (ollama), model (required), categories (required),
+               temperature, gpt_oss_reasoning, max_content_length, timeout,
+               max_consecutive_failures, system_prompt, user_prompt,
+               sender_rules, personal_domains, sender_rules_file,
+               llm_body_mode, llm_body_head_lines, escalation
+    load:      category_actions, default_actions, category_tab_map
+
+Loading fails fast (ConfigError): an unknown key, a wrong type, a missing
+required value, an unknown action or tab, a setting for a category that is not
+in the list, a sender rule whose value is not a category. A key the old
+pipeline had and 'label' dropped (REMOVED_KEYS) gives one error that names
+every such key in the file and says what replaced it.
+"""
+
+import os
+from typing import Any, Dict, List, Literal, Optional, Tuple
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+
+from .config import ConfigError
+from .notmuch_mail import check_lieer_maildir
+from .tag_lines import TAB_TAGS
+
+# The inbox, minus two labels the user keeps out of triage, minus the category
+# tags (label adds "not tag:<category>" for every category anyway).
+DEFAULT_NOTMUCH_QUERY = (
+    "tag:inbox and not tag:CHAOC and not tag:paton-family"
+    " and not tag:main and not tag:marketing and not tag:newsletter"
+    " and not tag:transaction and not tag:cold-outreach"
+)
+
+Action = Literal["apply_label", "archive", "mark_as_read", "star", "apply_category_tab"]
+
+_NO_STATE = "label keeps no database: a message is done when it has a category tag"
+_SKIPS = (
+    "label always skips a message it cannot classify, and stops after "
+    "transform.max_consecutive_failures failures in a row"
+)
+
+# Keys of the old pipeline config that 'label' does not read, with what to do
+# instead. A key path is the chain of keys from the top of the file.
+REMOVED_KEYS: Dict[Tuple[str, ...], str] = {
+    ("paths", "database_file"): _NO_STATE,
+    ("paths", "test_output_file"): "the test mode is gone",
+    ("paths", "test_summary_file"): "the test mode is gone",
+    ("paths", "pipeline_log_dir"): "label logs to stderr; the caller keeps the log",
+    ("pipeline", "dry_run"): "use the --dry-run flag",
+    ("pipeline", "continue_on_error"): _SKIPS,
+    ("pipeline", "max_retries"): "label does not retry; the next run picks the message up again",
+    ("pipeline", "sync"): _NO_STATE,
+    ("pipeline", "monitoring"): "metrics are gone; use -v for more log output",
+    ("pipeline", "extract", "source"): "label reads mail only through notmuch",
+    ("pipeline", "extract", "gmail_query"): "use pipeline.extract.notmuch_query",
+    ("pipeline", "extract", "batch_size"): "label reads the whole query result",
+    ("pipeline", "extract", "max_results"): "use the --limit flag",
+    ("pipeline", "transform", "skip_on_error"): _SKIPS,
+    ("pipeline", "load", "apply_labels"): "the category tag is always written: it marks a message done",
+    ("pipeline", "load", "create_missing_labels"): "notmuch tags need no creating",
+}
+
+
+def removed_keys_in(data: Any) -> List[str]:
+    """The REMOVED_KEYS present in a loaded yaml mapping, as dotted names."""
+    found = []
+    for path in REMOVED_KEYS:
+        node = data
+        for key in path[:-1]:
+            node = node.get(key) if isinstance(node, dict) else None
+        if isinstance(node, dict) and path[-1] in node:
+            found.append(path)
+    return [f"{'.'.join(p)} ({REMOVED_KEYS[p]})" for p in found]
+
+
+def load_sender_rules_file(transform: Any, config_path: str) -> str:
+    """Load transform.sender_rules_file (path relative to the config) into
+    transform.sender_rules and transform.personal_domains.
+
+    transform must validate on assignment, so a wrongly-typed rules file fails
+    here. Returns where the effective sender rules came from, for errors.
+    Shared with the old pipeline's PipelineConfig.from_yaml.
+    """
+    if not transform.sender_rules_file:
+        return config_path
+    rules_path = os.path.join(
+        os.path.dirname(os.path.abspath(config_path)), transform.sender_rules_file
+    )
+    try:
+        with open(rules_path) as rf:
+            rules_data = yaml.safe_load(rf) or {}
+    except OSError as e:
+        raise ConfigError(
+            f"Could not read sender_rules_file {transform.sender_rules_file!r} "
+            f"(resolved to {rules_path!r}, from {config_path!r}): {e}"
+        ) from e
+    if not isinstance(rules_data, dict):
+        raise ConfigError(f"sender_rules_file {rules_path!r} must contain a top-level mapping")
+    unknown_rules = set(rules_data) - {"sender_rules", "personal_domains"}
+    if unknown_rules:
+        raise ConfigError(
+            f"Unknown key(s) in sender_rules_file {rules_path!r}: "
+            f"{', '.join(sorted(unknown_rules))}. "
+            "Expected only 'sender_rules' and 'personal_domains'."
+        )
+    # Validated on assignment: a sender_rules that is a list or string (or
+    # personal_domains as a dict or string) fails right here, named with the
+    # rules file. The `or {}`/`or []` keep empty values tolerated.
+    try:
+        transform.sender_rules = rules_data.get("sender_rules") or {}
+        transform.personal_domains = rules_data.get("personal_domains") or []
+    except ValidationError as e:
+        raise ConfigError(
+            f"Invalid sender_rules_file {rules_path!r} (from {config_path!r}):\n{e}"
+        ) from e
+    return rules_path
+
+
+def check_sender_rule_values(transform: Any, rules_source: str, config_path: str) -> None:
+    """Every sender rule value must be one of the categories, case-sensitively.
+
+    The runtime lookups are case-sensitive, so a capitalized "Marketing"
+    against a "marketing" category would silently never match. Lists every
+    offender in one error. Shared with the old pipeline.
+    """
+    invalid_rules = sorted(
+        f"{sender}: {category}"
+        for sender, category in transform.sender_rules.items()
+        if category not in transform.categories
+    )
+    if invalid_rules:
+        source = (
+            f"{rules_source!r} (referenced from {config_path!r})"
+            if rules_source != config_path
+            else f"{rules_source!r}"
+        )
+        raise ConfigError(
+            f"Invalid sender_rules in {source}: rule values must be one of the "
+            f"configured categories {transform.categories} (case-sensitive). "
+            f"Offending rule(s):\n  " + "\n  ".join(invalid_rules)
+        )
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class LabelPaths(_Strict):
+    """The `paths:` block: where the LLM logs go (PathConfig resolves them)."""
+
+    llm_log_file: Optional[str] = None
+    error_log_file: Optional[str] = None
+
+
+class LabelExtract(_Strict):
+    """Which mail to classify."""
+
+    # lieer's Maildir, relative to notmuch's database.path, e.g. "me.gmail/mail".
+    # notmuch_mail.search() puts path:"<lieer_maildir>/**" in front of the
+    # query, so mail outside it is never read.
+    lieer_maildir: str
+    notmuch_query: str = DEFAULT_NOTMUCH_QUERY
+
+    @field_validator("lieer_maildir")
+    @classmethod
+    def _check_lieer_maildir(cls, value: str) -> str:
+        return check_lieer_maildir(value)
+
+
+class LabelEscalation(_Strict):
+    """Second LLM pass with the body head, for an unruled company-domain
+    sender the header-only pass called `main` (see classify.should_escalate)."""
+
+    enabled: bool = True
+    body_head_lines: int = 10
+
+
+class LabelTransform(BaseModel):
+    """How to classify. Field names and meanings as the old TransformConfig."""
+
+    # validate_assignment: load_sender_rules_file assigns the rules after
+    # construction; a wrongly-typed rules file must fail at load.
+    model_config = ConfigDict(extra="forbid", validate_assignment=True)
+
+    llm_service: Literal["ollama"] = "ollama"
+    model: str
+    categories: List[str] = Field(min_length=1)
+    temperature: float = 0.0
+    gpt_oss_reasoning: Literal["low", "medium", "high"] = "medium"
+    max_content_length: int = 4000
+    timeout: int = 30
+    max_consecutive_failures: int = Field(default=5, ge=1)
+    system_prompt: Optional[str] = None
+    user_prompt: Optional[str] = None
+    sender_rules: Dict[str, str] = {}  # full address or registered domain -> category
+    personal_domains: List[str] = []
+    sender_rules_file: Optional[str] = None  # relative to the config file
+    llm_body_mode: Literal["none", "head", "full"] = "none"
+    llm_body_head_lines: int = 20
+    escalation: LabelEscalation = LabelEscalation()
+
+
+class LabelLoad(_Strict):
+    """What each category does to a message (see label.decision_for)."""
+
+    category_actions: Dict[str, List[Action]] = {}
+    default_actions: List[Action] = ["apply_label"]
+    category_tab_map: Dict[str, str] = {}
+
+    @field_validator("category_tab_map")
+    @classmethod
+    def _check_tabs(cls, value: Dict[str, str]) -> Dict[str, str]:
+        bad = sorted(f"{c}: {t}" for c, t in value.items() if t not in TAB_TAGS)
+        if bad:
+            raise ValueError(f"unknown tab(s) {bad}; expected one of {sorted(TAB_TAGS)}")
+        return value
+
+
+class LabelConfig(_Strict):
+    """The `pipeline:` block, as 'label' reads it."""
+
+    extract: LabelExtract
+    transform: LabelTransform
+    load: LabelLoad = LabelLoad()
+
+    @model_validator(mode="after")
+    def _check_categories_known(self) -> "LabelConfig":
+        categories = set(self.transform.categories)
+        for name, mapping in (
+            ("category_actions", self.load.category_actions),
+            ("category_tab_map", self.load.category_tab_map),
+        ):
+            unknown = sorted(set(mapping) - categories)
+            if unknown:
+                raise ValueError(
+                    f"load.{name} names categories that are not in transform.categories: "
+                    f"{unknown}"
+                )
+        return self
+
+    @classmethod
+    def from_yaml(cls, path: str) -> "LabelConfig":
+        """Load and check the config file. Raises ConfigError, naming the file."""
+        try:
+            with open(path) as f:
+                data = yaml.safe_load(f) or {}
+        except OSError as e:
+            raise ConfigError(f"Could not read config file {path!r}: {e}") from e
+        if not isinstance(data, dict):
+            raise ConfigError(
+                f"Config file {path!r} must contain a top-level mapping, got {type(data).__name__}"
+            )
+
+        removed = removed_keys_in(data)
+        if removed:
+            raise ConfigError(
+                f"Config file {path!r} has key(s) that were removed; delete them:\n  "
+                + "\n  ".join(removed)
+            )
+
+        try:
+            _LabelFile(**data)
+            config = cls(**data["pipeline"])
+        except ValidationError as e:
+            raise ConfigError(f"Invalid config in {path!r}:\n{e}") from e
+
+        rules_source = load_sender_rules_file(config.transform, path)
+        check_sender_rule_values(config.transform, rules_source, path)
+        return config
+
+
+class _LabelFile(_Strict):
+    """The top level of the file: unknown top-level keys fail here."""
+
+    paths: Optional[LabelPaths] = None
+    pipeline: Dict[str, Any]

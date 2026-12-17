@@ -16,6 +16,8 @@ Each message's lines are applied right away, then printed, so a run that is
 stopped keeps the messages it finished and the output lists only what was
 written. --dry-run prints the same lines and writes nothing.
 
+The config is LabelConfig (label_config.py), checked in full at load.
+
 After transform.max_consecutive_failures classifications fail in a row, the
 run stops (TooManyFailures) and leaves the rest for the next run. Only an LLM
 answer resets the streak: a sender-rule message asks no LLM, so it says
@@ -27,10 +29,10 @@ from typing import List, Optional, Sequence, TextIO, Tuple
 
 from .classify import classify_email
 from .config import ConfigError, PathConfig
+from .label_config import LabelConfig, LabelLoad
 from .llm_service import LLMService
 from .notmuch_mail import apply, search
 from .pipeline.base import EmailRecord
-from .pipeline.config import LoadConfig, PipelineConfig
 from .tag_lines import TagDecision, render
 
 logger = logging.getLogger(__name__)
@@ -58,12 +60,13 @@ def exclude_done(query: str, categories: Sequence[str]) -> str:
 
 
 def decision_for(
-    message_id: str, subject: str, category: str, source: str, load: LoadConfig
+    message_id: str, subject: str, category: str, source: str, load: LabelLoad
 ) -> TagDecision:
     """The tag changes for a category, from the load settings (as the old load stage).
 
-    The category tag is always added, even with apply_labels off: it is what
-    marks a message as done.
+    The category tag is always added: it is what marks a message as done.
+    LabelConfig already rejects unknown actions at load; the check here
+    guards a load built in code.
     """
     actions = load.category_actions.get(category, load.default_actions)
     unknown = set(actions) - KNOWN_ACTIONS
@@ -81,7 +84,7 @@ def decision_for(
     )
 
 
-def make_llm(config: PipelineConfig, paths: Optional[PathConfig] = None) -> LLMService:
+def make_llm(config: LabelConfig, paths: Optional[PathConfig] = None) -> LLMService:
     """The LLM service for the config. paths (from the same --config) says where
     its logs go; without it they go to config.py's import-time defaults."""
     t = config.transform
@@ -101,7 +104,7 @@ def make_llm(config: PipelineConfig, paths: Optional[PathConfig] = None) -> LLMS
 
 
 def run(
-    config: PipelineConfig,
+    config: LabelConfig,
     limit: Optional[int],
     out: TextIO,
     dry_run: bool,
@@ -116,12 +119,8 @@ def run(
     next run picks it up again. max_consecutive_failures failures in a row
     stop it too (TooManyFailures), keeping what was written so far.
     """
-    lieer_maildir = config.extract.lieer_maildir
-    if lieer_maildir is None:
-        raise ConfigError("extract.lieer_maildir is not set; 'label' reads only lieer's Maildir")
-
     query = exclude_done(config.extract.notmuch_query, config.transform.categories)
-    records = search(query, limit, lieer_maildir)
+    records = search(query, limit, config.extract.lieer_maildir)
     logger.info(f"label{' --dry-run' if dry_run else ''}: {len(records)} message(s) selected")
     llm_categorize = (llm or make_llm(config, paths)).categorize_email
     max_streak = config.transform.max_consecutive_failures

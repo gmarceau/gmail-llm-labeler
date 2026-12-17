@@ -21,7 +21,7 @@ import email_labeler.llm_service as llm_service_module
 from email_labeler.pipeline import cli
 from email_labeler.tag_lines import TagDecision, render
 from tests.helpers.corpus import CORPUS
-from tests.test_golden_decisions import CONFIG_FILE, GOLDEN_FILE
+from tests.test_golden_decisions import GOLDEN_FILE
 
 GOLDEN_DRY_RUN = Path(__file__).parent / "golden" / "dry_run.txt"
 
@@ -84,10 +84,13 @@ def test_label_dry_run_limit_counts_messages(notmuch_db, ollama, config_file, mo
     assert out.splitlines() == full[:4]  # two messages, two lines each
 
 
-def test_label_needs_lieer_maildir(notmuch_db, ollama, tmp_path, monkeypatch, capsys, caplog):
-    path = tmp_path / "no-lieer.yaml"
-    path.write_text(CONFIG_FILE.read_text())
-    code, out = run_cli(monkeypatch, capsys, "label", "--config", str(path), "--dry-run")
+def test_label_needs_lieer_maildir(
+    notmuch_db, ollama, config_file, monkeypatch, capsys, caplog
+):
+    data = yaml.safe_load(config_file.read_text())
+    del data["pipeline"]["extract"]["lieer_maildir"]
+    config_file.write_text(yaml.safe_dump(data))
+    code, out = run_cli(monkeypatch, capsys, "label", "--config", str(config_file), "--dry-run")
     assert code != 0
     assert out == ""
     assert "lieer_maildir" in caplog.text
@@ -111,6 +114,8 @@ def test_unknown_action_is_a_config_error():
     from email_labeler.label import decision_for
     from email_labeler.pipeline.config import LoadConfig
 
+    # LabelConfig rejects an unknown action at load (test_label_config.py);
+    # decision_for still guards a load built in code.
     load = LoadConfig(category_actions={"main": ["apply_label", "teleport"]})
     with pytest.raises(ConfigError, match="teleport"):
         decision_for("x@y", "s", "main", "llm", load)
@@ -127,17 +132,13 @@ def test_label_writes_the_llm_logs_to_the_configs_paths(
     """
     from tests.helpers.fake_llm import FakeReply
 
-    for key in ("LLM_LOG_FILE", "ERROR_LOG_FILE", "DATABASE_FILE", "PIPELINE_LOG_DIR"):
+    for key in ("LLM_LOG_FILE", "ERROR_LOG_FILE"):
         monkeypatch.delenv(key, raising=False)
     logs = tmp_path / "from-config"
     data = yaml.safe_load(config_file.read_text())
     data["paths"] = {
-        "database_file": str(logs / "db.sqlite"),
         "llm_log_file": str(logs / "llm.json"),
         "error_log_file": str(logs / "errors.log"),
-        "test_output_file": str(logs / "test.csv"),
-        "test_summary_file": str(logs / "summary.json"),
-        "pipeline_log_dir": str(logs / "run-logs"),
     }
     config_file.write_text(yaml.safe_dump(data))
     ollama.script([FakeReply(status=500)])  # one failure, so the error log is written too

@@ -15,6 +15,7 @@ from .. import label as label_module
 from ..config import ConfigError, PathConfig
 from ..database import EmailDatabase
 from ..gmail_utils import extract_address, extract_domain
+from ..label_config import LabelConfig
 from ..notmuch_mail import NotmuchError
 from .config import PipelineConfig
 from .orchestrator import EmailPipeline
@@ -153,7 +154,9 @@ Examples:
     )
 
     # Validate config command
-    validate_parser = subparsers.add_parser("validate-config", help="Validate a configuration file")
+    validate_parser = subparsers.add_parser(
+        "validate-config", help="Check a config file for 'label'"
+    )
     validate_parser.add_argument("config", type=str, help="Path to configuration file to validate")
 
     # Show metrics command
@@ -307,24 +310,20 @@ def generate_config(args):
 
 
 def validate_config(args):
-    """Validate a configuration file."""
+    """Check a config file for 'label'. Exit 0 if valid, 1 if not."""
     try:
-        config = PipelineConfig.from_yaml(args.config)
-        print(f"✓ Configuration file is valid: {args.config}")
-
-        # Print summary
-        print("\nConfiguration summary:")
-        print(f"  Extract source: {config.extract.source}")
-        print(f"  Transform LLM: {config.transform.llm_service} (model: {config.transform.model})")
-        print(f"  Categories: {len(config.transform.categories)}")
-        print(f"  Database: {config.sync.database_path}")
-        print(f"  Dry run: {config.dry_run}")
-
-        return 0
-
-    except Exception as e:
+        config = LabelConfig.from_yaml(args.config)
+    except ConfigError as e:
         print(f"✗ Configuration file is invalid: {e}", file=sys.stderr)
         return 1
+    t = config.transform
+    print(f"✓ Configuration file is valid: {args.config}")
+    print("\nConfiguration summary:")
+    print(f"  lieer Maildir: {config.extract.lieer_maildir}")
+    print(f"  LLM: {t.llm_service} (model: {t.model})")
+    print(f"  Categories: {', '.join(t.categories)}")
+    print(f"  Sender rules: {len(t.sender_rules)}")
+    return 0
 
 
 def show_metrics(args):
@@ -384,7 +383,7 @@ def show_metrics(args):
 def label(args):
     """'label': the notmuch path. Writes the tags; --dry-run only prints them."""
     try:
-        config = PipelineConfig.from_yaml(args.config)
+        config = LabelConfig.from_yaml(args.config)
         # The LLM logs go to this config's paths, not the CONFIG_FILE env var's.
         paths = PathConfig(config_file=args.config)
         failures = label_module.run(

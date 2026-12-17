@@ -14,16 +14,8 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from ..config import ConfigError, PathsConfig
+from ..label_config import DEFAULT_NOTMUCH_QUERY, check_sender_rule_values, load_sender_rules_file
 from ..notmuch_mail import check_lieer_maildir
-
-# The Gmail query of the old pipeline, in notmuch terms: the inbox, minus two
-# labels the user keeps out of triage, minus mail that already has a category
-# tag (state lives in notmuch: a message with a category tag is done).
-DEFAULT_NOTMUCH_QUERY = (
-    "tag:inbox and not tag:CHAOC and not tag:paton-family"
-    " and not tag:main and not tag:marketing and not tag:newsletter"
-    " and not tag:transaction and not tag:cold-outreach"
-)
 
 
 class ExtractConfig(BaseModel):
@@ -238,63 +230,10 @@ class PipelineConfig(BaseModel):
             raise ConfigError(f"Invalid config in {path!r}:\n{e}") from e
 
         # An external sender-rules file (path relative to this config) is the source of
-        # truth for sender_rules/personal_domains when present.
-        rules_source = path  # where the effective sender_rules came from (for errors)
-        if config.transform.sender_rules_file:
-            rules_path = os.path.join(
-                os.path.dirname(os.path.abspath(path)), config.transform.sender_rules_file
-            )
-            try:
-                with open(rules_path) as rf:
-                    rules_data = yaml.safe_load(rf) or {}
-            except OSError as e:
-                raise ConfigError(
-                    f"Could not read sender_rules_file {config.transform.sender_rules_file!r} "
-                    f"(resolved to {rules_path!r}, from {path!r}): {e}"
-                ) from e
-            if not isinstance(rules_data, dict):
-                raise ConfigError(
-                    f"sender_rules_file {rules_path!r} must contain a top-level mapping"
-                )
-            unknown_rules = set(rules_data) - {"sender_rules", "personal_domains"}
-            if unknown_rules:
-                raise ConfigError(
-                    f"Unknown key(s) in sender_rules_file {rules_path!r}: "
-                    f"{', '.join(sorted(unknown_rules))}. "
-                    "Expected only 'sender_rules' and 'personal_domains'."
-                )
-            # TransformConfig validates on assignment, so a sender_rules that is a
-            # list/string (or personal_domains as a dict/string) fails right here,
-            # named with the rules file. The `or {}`/`or []` keep empty values tolerated.
-            try:
-                config.transform.sender_rules = rules_data.get("sender_rules") or {}
-                config.transform.personal_domains = rules_data.get("personal_domains") or []
-            except ValidationError as e:
-                raise ConfigError(
-                    f"Invalid sender_rules_file {rules_path!r} (from {path!r}):\n{e}"
-                ) from e
-            rules_source = rules_path
-
-        # Every rule VALUE must be one of the configured categories, case-sensitively:
-        # the runtime sender-rule lookups are case-sensitive, so e.g. a capitalized
-        # "Marketing" against a lowercase "marketing" category would silently never
-        # match. List every offender so one load error shows the whole cleanup needed.
-        invalid_rules = sorted(
-            f"{sender}: {category}"
-            for sender, category in config.transform.sender_rules.items()
-            if category not in config.transform.categories
-        )
-        if invalid_rules:
-            source = (
-                f"{rules_source!r} (referenced from {path!r})"
-                if rules_source != path
-                else f"{rules_source!r}"
-            )
-            raise ConfigError(
-                f"Invalid sender_rules in {source}: rule values must be one of the "
-                f"configured categories {config.transform.categories} (case-sensitive). "
-                f"Offending rule(s):\n  " + "\n  ".join(invalid_rules)
-            )
+        # truth for sender_rules/personal_domains when present; then every rule value
+        # must be a configured category. Shared with 'label' (email_labeler.label_config).
+        rules_source = load_sender_rules_file(config.transform, path)
+        check_sender_rule_values(config.transform, rules_source, path)
 
         return config
 

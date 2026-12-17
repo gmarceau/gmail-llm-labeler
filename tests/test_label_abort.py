@@ -15,7 +15,7 @@ escalated), personal (LLM).
 import pytest
 import yaml
 
-from email_labeler.pipeline.config import TransformConfig
+from email_labeler.label_config import LabelTransform
 from tests.helpers.corpus import CORPUS
 from tests.helpers.fake_llm import FakeReply
 from tests.test_label_dry_run import run_cli
@@ -49,12 +49,12 @@ def _labeled(notmuch_db, before):
 
 
 def test_default_is_five():
-    assert TransformConfig().max_consecutive_failures == 5
+    assert LabelTransform(model="m", categories=["main"]).max_consecutive_failures == 5
 
 
 def test_must_be_at_least_one():
     with pytest.raises(ValueError):
-        TransformConfig(max_consecutive_failures=0)
+        LabelTransform(model="m", categories=["main"], max_consecutive_failures=0)
 
 
 def test_abort_keeps_earlier_successes_and_leaves_the_rest(

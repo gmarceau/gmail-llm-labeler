@@ -527,7 +527,9 @@ def dummy_key_file(tmp_path):
 
 @pytest.fixture
 def config_file(tmp_path):
-    """The golden config, plus where lieer's Maildir is in the throwaway database."""
+    """The golden config as 'label' reads it: the old pipeline's settings minus
+    the keys 'label' removed, plus where lieer's Maildir is in the throwaway
+    database."""
     import yaml
 
     from tests.helpers.corpus import LIEER_ACCOUNT
@@ -535,6 +537,9 @@ def config_file(tmp_path):
 
     data = yaml.safe_load(CONFIG_FILE.read_text())
     data["pipeline"]["extract"] = {"lieer_maildir": f"{LIEER_ACCOUNT}/mail"}
+    del data["pipeline"]["transform"]["skip_on_error"]
+    del data["pipeline"]["load"]["apply_labels"]
+    del data["pipeline"]["load"]["create_missing_labels"]
     path = tmp_path / "config.yaml"
     path.write_text(yaml.safe_dump(data))
     return path

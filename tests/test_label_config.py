@@ -1,0 +1,289 @@
+"""The config of 'label' (bead gmail-llm-labeler-9fs.4.4, slice 2d).
+
+One pydantic model, same nesting as the old pipeline file (paths: and
+pipeline: extract/transform/load), holding only the settings 'label' uses.
+It fails fast at load: an unknown key, a wrong type, a missing required value
+(lieer_maildir, model, categories), an unknown action or tab. A key the old
+pipeline had and 'label' dropped gives one error that names every such key in
+the file and says it was removed.
+
+Pure: no notmuch, no LLM. validate-config checks this config and exits 0 or 1.
+"""
+
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+from email_labeler.config import ConfigError
+from email_labeler.label_config import LabelConfig
+from email_labeler.pipeline import cli
+
+EXAMPLE = Path(__file__).parent.parent / "examples" / "label_dry_run.yaml"
+
+
+def minimal():
+    return {
+        "pipeline": {
+            "extract": {"lieer_maildir": "me.gmail/mail"},
+            "transform": {
+                "model": "qwen2.5:7b",
+                "categories": ["transaction", "newsletter", "main"],
+            },
+        }
+    }
+
+
+def write(tmp_path, data, name="config.yaml"):
+    path = tmp_path / name
+    path.write_text(yaml.safe_dump(data))
+    return path
+
+
+def load(tmp_path, data):
+    return LabelConfig.from_yaml(str(write(tmp_path, data)))
+
+
+# --- valid configs load ---------------------------------------------------------
+
+
+def test_minimal_config_loads_with_defaults(tmp_path):
+    config = load(tmp_path, minimal())
+    assert config.extract.lieer_maildir == "me.gmail/mail"
+    assert config.extract.notmuch_query.startswith("tag:inbox")
+    assert config.transform.llm_service == "ollama"
+    assert config.transform.model == "qwen2.5:7b"
+    assert config.transform.max_consecutive_failures == 5
+    assert config.load.default_actions == ["apply_label"]
+    assert config.load.category_actions == {}
+
+
+def test_full_config_loads(tmp_path):
+    data = minimal()
+    data["paths"] = {"llm_log_file": "/tmp/x/llm.json", "error_log_file": "/tmp/x/err.log"}
+    data["pipeline"]["extract"]["notmuch_query"] = "tag:inbox"
+    data["pipeline"]["transform"].update(
+        {
+            "temperature": 0,
+            "timeout": 45,
+            "max_content_length": 6000,
+            "max_consecutive_failures": 3,
+            "gpt_oss_reasoning": "low",
+            "sender_rules": {"substack.com": "newsletter"},
+            "personal_domains": ["gmail.com"],
+            "llm_body_mode": "none",
+            "llm_body_head_lines": 20,
+            "escalation": {"enabled": True, "body_head_lines": 10},
+            "user_prompt": "{email_content}",
+        }
+    )
+    data["pipeline"]["load"] = {
+        "category_tab_map": {"transaction": "updates", "main": "primary"},
+        "category_actions": {"newsletter": ["apply_label", "archive", "mark_as_read"]},
+        "default_actions": ["apply_label", "apply_category_tab", "star"],
+    }
+    config = load(tmp_path, data)
+    assert config.transform.max_consecutive_failures == 3
+    assert config.transform.sender_rules == {"substack.com": "newsletter"}
+    assert config.load.category_tab_map["main"] == "primary"
+
+
+def test_the_example_loads():
+    LabelConfig.from_yaml(str(EXAMPLE))
+
+
+def test_sender_rules_file_is_loaded(tmp_path):
+    (tmp_path / "rules.yaml").write_text(
+        yaml.safe_dump({"sender_rules": {"a@b.com": "main"}, "personal_domains": ["gmail.com"]})
+    )
+    data = minimal()
+    data["pipeline"]["transform"]["sender_rules_file"] = "rules.yaml"
+    config = load(tmp_path, data)
+    assert config.transform.sender_rules == {"a@b.com": "main"}
+    assert config.transform.personal_domains == ["gmail.com"]
+
+
+# --- unknown keys and bad values fail ----------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "where",
+    [(), ("pipeline",), ("pipeline", "extract"), ("pipeline", "transform"), ("pipeline", "load")],
+)
+def test_unknown_key_fails(tmp_path, where):
+    data = minimal()
+    node = data
+    for key in where:
+        node = node.setdefault(key, {})
+    node["sender_rule"] = {}
+    with pytest.raises(ConfigError, match="sender_rule"):
+        load(tmp_path, data)
+
+
+def test_unknown_paths_key_fails(tmp_path):
+    data = minimal()
+    data["paths"] = {"llm_logfile": "x"}
+    with pytest.raises(ConfigError, match="llm_logfile"):
+        load(tmp_path, data)
+
+
+@pytest.mark.parametrize(
+    "section,key",
+    [("extract", "lieer_maildir"), ("transform", "model"), ("transform", "categories")],
+)
+def test_required_value_missing_fails(tmp_path, section, key):
+    data = minimal()
+    del data["pipeline"][section][key]
+    with pytest.raises(ConfigError, match=key):
+        load(tmp_path, data)
+
+
+def test_missing_pipeline_block_fails(tmp_path):
+    with pytest.raises(ConfigError, match="pipeline"):
+        load(tmp_path, {})
+
+
+def test_bad_lieer_maildir_fails(tmp_path):
+    data = minimal()
+    data["pipeline"]["extract"]["lieer_maildir"] = "/abs/path"
+    with pytest.raises(ConfigError, match="lieer_maildir"):
+        load(tmp_path, data)
+
+
+def test_openai_service_fails(tmp_path):
+    data = minimal()
+    data["pipeline"]["transform"]["llm_service"] = "openai"
+    with pytest.raises(ConfigError, match="llm_service"):
+        load(tmp_path, data)
+
+
+def test_unknown_action_fails(tmp_path):
+    data = minimal()
+    data["pipeline"]["load"] = {"category_actions": {"main": ["apply_label", "teleport"]}}
+    with pytest.raises(ConfigError, match="teleport"):
+        load(tmp_path, data)
+
+
+def test_unknown_tab_fails(tmp_path):
+    data = minimal()
+    data["pipeline"]["load"] = {"category_tab_map": {"main": "inbox"}}
+    with pytest.raises(ConfigError, match="inbox"):
+        load(tmp_path, data)
+
+
+@pytest.mark.parametrize("setting", ["category_actions", "category_tab_map"])
+def test_setting_for_an_unknown_category_fails(tmp_path, setting):
+    data = minimal()
+    value = ["apply_label"] if setting == "category_actions" else "updates"
+    data["pipeline"]["load"] = {setting: {"Marketing": value}}
+    with pytest.raises(ConfigError, match="Marketing"):
+        load(tmp_path, data)
+
+
+def test_sender_rule_for_an_unknown_category_fails(tmp_path):
+    data = minimal()
+    data["pipeline"]["transform"]["sender_rules"] = {"x.com": "spam"}
+    with pytest.raises(ConfigError, match="x.com: spam"):
+        load(tmp_path, data)
+
+
+def test_missing_file_fails(tmp_path):
+    with pytest.raises(ConfigError, match="nope.yaml"):
+        LabelConfig.from_yaml(str(tmp_path / "nope.yaml"))
+
+
+# --- removed keys are named --------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        ("paths", "database_file"),
+        ("paths", "pipeline_log_dir"),
+        ("pipeline", "dry_run"),
+        ("pipeline", "sync"),
+        ("pipeline", "monitoring"),
+        ("pipeline", "extract", "gmail_query"),
+        ("pipeline", "extract", "max_results"),
+        ("pipeline", "transform", "skip_on_error"),
+        ("pipeline", "load", "apply_labels"),
+        ("pipeline", "load", "create_missing_labels"),
+    ],
+)
+def test_removed_key_fails_with_its_name(tmp_path, path):
+    data = minimal()
+    node = data
+    for key in path[:-1]:
+        node = node.setdefault(key, {})
+    node[path[-1]] = None  # present, whatever its value
+    with pytest.raises(ConfigError) as e:
+        load(tmp_path, data)
+    message = str(e.value)
+    assert ".".join(path) in message
+    assert "removed" in message
+
+
+def test_all_removed_keys_in_one_error(tmp_path):
+    data = minimal()
+    data["pipeline"]["sync"] = {"database_path": "x.db"}
+    data["pipeline"]["extract"]["gmail_query"] = "in:inbox"
+    data["pipeline"]["load"] = {"apply_labels": True}
+    with pytest.raises(ConfigError) as e:
+        load(tmp_path, data)
+    message = str(e.value)
+    for key in ("pipeline.sync", "pipeline.extract.gmail_query", "pipeline.load.apply_labels"):
+        assert key in message
+
+
+def test_the_old_pipeline_config_names_its_removed_keys():
+    """The golden config of the old pipeline fails on exactly its removed keys."""
+    from tests.test_golden_decisions import CONFIG_FILE
+
+    with pytest.raises(ConfigError) as e:
+        LabelConfig.from_yaml(str(CONFIG_FILE))
+    message = str(e.value)
+    for key in (
+        "pipeline.transform.skip_on_error",
+        "pipeline.load.apply_labels",
+        "pipeline.load.create_missing_labels",
+    ):
+        assert key in message
+
+
+# --- validate-config --------------------------------------------------------------
+
+
+def validate(monkeypatch, capsys, path):
+    monkeypatch.setattr(sys, "argv", ["gmail-pipeline", "validate-config", str(path)])
+    code = cli.main()
+    return code, capsys.readouterr()
+
+
+def test_validate_config_ok_exits_0(tmp_path, monkeypatch, capsys):
+    code, out = validate(monkeypatch, capsys, write(tmp_path, minimal()))
+    assert code == 0
+    assert "valid" in out.out
+
+
+def test_validate_config_unknown_key_exits_1(tmp_path, monkeypatch, capsys):
+    data = minimal()
+    data["pipeline"]["transform"]["modle"] = "x"
+    code, out = validate(monkeypatch, capsys, write(tmp_path, data))
+    assert code == 1
+    assert "modle" in out.err
+
+
+def test_validate_config_removed_key_exits_1(tmp_path, monkeypatch, capsys):
+    data = minimal()
+    data["pipeline"]["sync"] = {}
+    code, out = validate(monkeypatch, capsys, write(tmp_path, data))
+    assert code == 1
+    assert "pipeline.sync" in out.err
+    assert "removed" in out.err
+
+
+def test_validate_config_missing_file_exits_1(tmp_path, monkeypatch, capsys):
+    code, out = validate(monkeypatch, capsys, tmp_path / "nope.yaml")
+    assert code == 1
+    assert "nope.yaml" in out.err
