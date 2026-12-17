@@ -20,29 +20,12 @@ import yaml
 import email_labeler.llm_service as llm_service_module
 from email_labeler.pipeline import cli
 from email_labeler.tag_lines import TagDecision, render
-from tests.helpers.corpus import CORPUS, LIEER_ACCOUNT
-from tests.test_golden_decisions import CONFIG_FILE, GOLDEN_FILE, _stub_llm
+from tests.helpers.corpus import CORPUS
+from tests.test_golden_decisions import CONFIG_FILE, GOLDEN_FILE
 
 GOLDEN_DRY_RUN = Path(__file__).parent / "golden" / "dry_run.txt"
 
 pytestmark = pytest.mark.notmuch
-
-
-@pytest.fixture
-def config_file(tmp_path):
-    """The golden config, plus where lieer's Maildir is in the throwaway database."""
-    data = yaml.safe_load(CONFIG_FILE.read_text())
-    data["pipeline"]["extract"] = {"lieer_maildir": f"{LIEER_ACCOUNT}/mail"}
-    path = tmp_path / "config.yaml"
-    path.write_text(yaml.safe_dump(data))
-    return path
-
-
-@pytest.fixture
-def ollama(fake_llm, monkeypatch):
-    monkeypatch.setattr(llm_service_module, "OLLAMA_BASE_URL", fake_llm.ollama_base_url)
-    _stub_llm(fake_llm)
-    return fake_llm
 
 
 def run_cli(monkeypatch, capsys, *args):
@@ -99,18 +82,6 @@ def test_label_dry_run_limit_counts_messages(notmuch_db, ollama, config_file, mo
     assert code == 0
     full = GOLDEN_DRY_RUN.read_text().splitlines()
     assert out.splitlines() == full[:4]  # two messages, two lines each
-
-
-def test_label_without_dry_run_is_refused_in_this_slice(
-    notmuch_db, ollama, config_file, monkeypatch, capsys, caplog
-):
-    before = notmuch_db.run("dump")
-    code, out = run_cli(monkeypatch, capsys, "label", "--config", str(config_file))
-    assert code != 0
-    assert out == ""
-    assert "--dry-run" in caplog.text
-    assert ollama.request_count == 0
-    assert notmuch_db.run("dump") == before
 
 
 def test_label_needs_lieer_maildir(notmuch_db, ollama, tmp_path, monkeypatch, capsys, caplog):

@@ -1,7 +1,7 @@
-"""Read mail through notmuch, scoped to lieer's Maildir.
+"""Read mail through notmuch, scoped to lieer's Maildir; write tags back.
 
 search() runs the notmuch binary and parses each message file with the
-standard library. It never writes a tag. Only mail under lieer's Maildir is
+standard library. It never writes a tag; apply() is the only writer. Only mail under lieer's Maildir is
 returned: other Maildirs in the same notmuch database (a LinkedIn Maildir,
 say) are never read.
 
@@ -15,7 +15,7 @@ from email import policy
 from email.message import EmailMessage
 from email.parser import BytesParser
 from pathlib import Path, PurePosixPath
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
 
 from .gmail_utils import CLASSIFICATION_HEADER_NAMES
 
@@ -82,6 +82,19 @@ def search(query: str, limit: Optional[int], lieer_maildir: str) -> List[Record]
     return [_read(message_id, _lieer_file(message_id, lieer_dir)) for message_id in ids]
 
 
+def apply(lines: Iterable[str]) -> None:
+    """Feed lines (from tag_lines.render) to 'notmuch tag --batch'.
+
+    Lines starting with '#' are comments; notmuch ignores them. No lines, no
+    run. Raises NotmuchError if notmuch is missing or exits non-zero; there is
+    no retry here: the message keeps no category tag, so the next run picks it
+    up again.
+    """
+    batch = "".join(line + "\n" for line in lines)
+    if batch:
+        _notmuch("tag", "--batch", input=batch)
+
+
 def _lieer_file(message_id: str, lieer_dir: Path) -> Path:
     out = _notmuch("search", "--output=files", "--format=text0", "--", _id_term(message_id))
     files = sorted(Path(f) for f in _split0(out))
@@ -138,12 +151,12 @@ def _split0(out: str) -> List[str]:
     return [item for item in out.split("\0") if item]
 
 
-def _notmuch(*args: str) -> str:
+def _notmuch(*args: str, input: Optional[str] = None) -> str:
     binary = shutil.which("notmuch")
     if binary is None:
         raise NotmuchError("notmuch not found on PATH")
     result = subprocess.run(
-        [binary, *args], capture_output=True, text=True, check=False
+        [binary, *args], input=input, capture_output=True, text=True, check=False
     )
     if result.returncode != 0:
         raise NotmuchError(

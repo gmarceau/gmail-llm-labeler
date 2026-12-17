@@ -5,8 +5,11 @@ The new path, beside the old pipeline (bead gmail-llm-labeler-cdj.4):
     notmuch_mail.search -> classify.classify_email (sender rule, else the LLM)
     -> the load settings' actions -> tag_lines.render
 
-Only --dry-run exists for now: the lines are printed and no tag is written.
-Writing them is slice 2 (gmail-llm-labeler-9fs.4).
+    -> notmuch_mail.apply (notmuch tag --batch), unless --dry-run
+
+Each message's lines are applied right away, then printed, so a run that is
+stopped keeps the messages it finished and the output lists only what was
+written. --dry-run prints the same lines and writes nothing.
 """
 
 import logging
@@ -15,7 +18,7 @@ from typing import List, Optional, TextIO
 from .classify import classify_email
 from .config import ConfigError, PathConfig
 from .llm_service import LLMService
-from .notmuch_mail import search
+from .notmuch_mail import apply, search
 from .pipeline.base import EmailRecord
 from .pipeline.config import LoadConfig, PipelineConfig
 from .tag_lines import TagDecision, render
@@ -68,23 +71,27 @@ def make_llm(config: PipelineConfig, paths: Optional[PathConfig] = None) -> LLMS
     )
 
 
-def dry_run(
+def run(
     config: PipelineConfig,
     limit: Optional[int],
     out: TextIO,
+    dry_run: bool,
     llm: Optional[LLMService] = None,
     paths: Optional[PathConfig] = None,
 ) -> int:
-    """Print the tag lines for the mail the query selects; write nothing.
+    """Classify the mail the query selects, apply its tag lines and print them.
 
-    Returns the number of messages that failed to classify (logged, skipped).
+    With dry_run, print only and write nothing. Returns the number of messages
+    that failed to classify (logged, skipped). A notmuch failure (NotmuchError)
+    stops the run: the message being written keeps no category tag, so the
+    next run picks it up again.
     """
     lieer_maildir = config.extract.lieer_maildir
     if lieer_maildir is None:
         raise ConfigError("extract.lieer_maildir is not set; 'label' reads only lieer's Maildir")
 
     records = search(config.extract.notmuch_query, limit, lieer_maildir)
-    logger.info(f"label --dry-run: {len(records)} message(s) selected")
+    logger.info(f"label{' --dry-run' if dry_run else ''}: {len(records)} message(s) selected")
     categorize = (llm or make_llm(config, paths)).categorize_email
 
     failures = 0
@@ -107,6 +114,8 @@ def dry_run(
         lines: List[str] = render(
             decision_for(rec["id"], rec["subject"], decision.category, decision.source, config.load)
         )
+        if not dry_run:
+            apply(lines)
         out.write("\n".join(lines) + "\n")
         out.flush()
     return failures

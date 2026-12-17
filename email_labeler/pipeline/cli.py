@@ -165,12 +165,12 @@ Examples:
     # Review senders command
     # label (the notmuch path, bead gmail-llm-labeler-cdj.4)
     label_parser = subparsers.add_parser(
-        "label", help="Classify mail from notmuch; --dry-run prints notmuch tag --batch lines"
+        "label", help="Classify mail from notmuch and write the tags (notmuch tag --batch)"
     )
     label_parser.add_argument("--config", "-c", type=str, required=True,
                               help="Path to configuration YAML file")
     label_parser.add_argument("--dry-run", action="store_true",
-                              help="Print the tag lines; write no tag (required for now)")
+                              help="Print the tag lines; write no tag")
     label_parser.add_argument("--limit", type=int, help="Classify at most this many messages")
     label_parser.add_argument("-v", "--verbose", action="count", default=0,
                               help="Increase verbosity (-v for INFO, -vv for DEBUG)")
@@ -382,15 +382,14 @@ def show_metrics(args):
 
 
 def label(args):
-    """'label': the notmuch path. Only --dry-run exists in this slice."""
-    if not args.dry_run:
-        _log.error("label writes tags only in a later slice; run it with --dry-run")
-        return 2
+    """'label': the notmuch path. Writes the tags; --dry-run only prints them."""
     try:
         config = PipelineConfig.from_yaml(args.config)
         # The LLM logs go to this config's paths, not the CONFIG_FILE env var's.
         paths = PathConfig(config_file=args.config)
-        failures = label_module.dry_run(config, args.limit, sys.stdout, paths=paths)
+        failures = label_module.run(
+            config, args.limit, sys.stdout, dry_run=args.dry_run, paths=paths
+        )
     except (ConfigError, NotmuchError, ValueError) as e:
         _log.error(f"label: {e}")
         return 1

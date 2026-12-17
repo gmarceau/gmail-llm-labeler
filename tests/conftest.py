@@ -520,3 +520,32 @@ def dummy_key_file(tmp_path):
     path.write_text(DUMMY_KEY + "\n")
     path.chmod(0o600)
     return path
+
+
+# ------------------------------------------------ 'label' on the throwaway database
+
+
+@pytest.fixture
+def config_file(tmp_path):
+    """The golden config, plus where lieer's Maildir is in the throwaway database."""
+    import yaml
+
+    from tests.helpers.corpus import LIEER_ACCOUNT
+    from tests.test_golden_decisions import CONFIG_FILE
+
+    data = yaml.safe_load(CONFIG_FILE.read_text())
+    data["pipeline"]["extract"] = {"lieer_maildir": f"{LIEER_ACCOUNT}/mail"}
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump(data))
+    return path
+
+
+@pytest.fixture
+def ollama(fake_llm, monkeypatch):
+    """fake_llm scripted with the golden answers, as the ollama the LLM service calls."""
+    import email_labeler.llm_service as llm_service_module
+    from tests.test_golden_decisions import _stub_llm
+
+    monkeypatch.setattr(llm_service_module, "OLLAMA_BASE_URL", fake_llm.ollama_base_url)
+    _stub_llm(fake_llm)
+    return fake_llm
