@@ -9,23 +9,16 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import misty_config
-import pydash
-import yaml
 
 from .. import label as label_module
+from .. import review_senders as review_senders_module
 from ..config import PathConfig
-from ..database import EmailDatabase
 from ..errors import CLIError
-from ..gmail_utils import extract_address, extract_domain
 from ..label_config import default_config_dir, load_label_file
 from .config import PipelineConfig
 from .orchestrator import EmailPipeline
 
 _log = logging.getLogger(__name__)
-
-# Backward-compatible alias; extract_domain now lives in gmail_utils to avoid an
-# import cycle (transform_stage needs it too, and it must not import from cli).
-_extract_domain = extract_domain
 
 
 class _ExecuteOnlyInfo(logging.Filter):
@@ -193,8 +186,13 @@ Examples:
         help="List senders not yet covered by sender_rules, as pasteable rule candidates (YAML)",
     )
     review_parser.add_argument(
-        "--config", "-c", type=str, default="config_production_7b.yaml",
-        help="Path to configuration YAML file (used for DB path and existing sender_rules)",
+        "--config", "-c", type=str, default=None,
+        help="The 'label' config file, for lieer_maildir, notmuch_query and the existing "
+        "sender_rules (default: the config/ directory)",
+    )
+    review_parser.add_argument(
+        "--since", default=review_senders_module.DEFAULT_SINCE,
+        help="Read mail received since this notmuch date: 4weeks (default), 30d, 2026-12-01",
     )
 
     return parser
@@ -408,70 +406,11 @@ def label(args):
 
 
 def review_senders(args):
-    """List senders not yet covered by sender_rules, as pasteable rule candidates (YAML).
-
-    Groups cached email metadata by a `rule` key: an individual address for senders on a
-    personal domain, otherwise the registered domain. Senders already covered by a
-    sender_rules entry (by address or domain) are omitted.
-    """
-    config = PipelineConfig.from_yaml(args.config) if args.config else PipelineConfig.from_env()
-    # sender_rules keys mix full addresses (recruiter@gmail.com) and bare domains
-    # (substack.com); a sender is already covered if either its address or domain has a rule.
-    rule_keys = set(config.transform.sender_rules.keys())
-    known_addresses = {k for k in rule_keys if "@" in k}
-    known_domains = rule_keys - known_addresses
-    # On personal/freemail domains every sender is a different person, so grouping by domain
-    # is useless; break those out per individual address (the pasteable sender_rule key).
-    personal_domains = set(config.transform.personal_domains)
-
-    path_config = PathConfig(config_file=args.config)
-    db = EmailDatabase(database_file=str(path_config.database_file))
-
-    rows = db.get_all_email_metadata()
-    flat = [
-        {
-            "domain": _extract_domain(sender),
-            "address": extract_address(sender),
-            "subject": subject or "",
-            "headers": json.loads(headers_json) if headers_json else {},
-            "has_unsubscribe": bool(has_unsubscribe),
-        }
-        for _, subject, sender, headers_json, has_unsubscribe in rows
-        if sender
-    ]
-    filtered = [
-        r for r in flat
-        if r["domain"]
-        and r["domain"] not in known_domains
-        and r["address"] not in known_addresses
-    ]
-
-    # The rule key is exactly what you'd paste into sender_rules: an address for personal
-    # domains (when parseable), otherwise the domain.
-    for r in filtered:
-        r["rule"] = r["address"] if (r["domain"] in personal_domains and r["address"]) else r["domain"]
-
-    grouped = pydash.group_by(filtered, "rule")
-    # Full per-email list per group (no cap): recruiters and the like are told apart by their
-    # distinct subjects, so the whole list is the signal.
-    result = [
-        {
-            "rule": rule,
-            "count": len(items),
-            "samples": [
-                {
-                    "subject": i["subject"],
-                    "headers": i["headers"],
-                    "has_unsubscribe": i["has_unsubscribe"],
-                }
-                for i in items
-            ],
-        }
-        for rule, items in sorted(grouped.items(), key=lambda x: -len(x[1]))
-    ]
-
-    print(yaml.dump(result, default_flow_style=False, sort_keys=False, allow_unicode=True))
-    db.close()
+    """'review-senders': the senders no sender rule covers yet, read from notmuch
+    (review_senders.py). A bad --since, a bad config or notmuch failing raises,
+    and main() reports it with exit 2."""
+    loaded = load_label_file(args.config)
+    review_senders_module.run(loaded.pipeline, args.since, sys.stdout)
     return 0
 
 
@@ -481,6 +420,7 @@ def review_senders(args):
 CLI_ERROR_COMMANDS = {
     "label": label,
     "validate-config": validate_config,
+    "review-senders": review_senders,
 }
 
 RUN_LOG_RETENTION_DAYS = 14
@@ -539,8 +479,6 @@ def main() -> int:
             return 2
     elif args.command == "show-metrics":
         return show_metrics(args)
-    elif args.command == "review-senders":
-        return review_senders(args)
     else:
         parser.print_help()
         return 1

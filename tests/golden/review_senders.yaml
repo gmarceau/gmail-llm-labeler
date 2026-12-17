@@ -1,0 +1,51 @@
+- rule: carol.neighbor@gmail.com
+  count: 1
+  samples:
+  - subject: Package left at my door
+    headers: {}
+    has_unsubscribe: false
+- rule: bob.colleague@gmail.com
+  count: 1
+  samples:
+  - subject: Notes from today
+    headers: {}
+    has_unsubscribe: false
+- rule: store-receipts.example
+  count: 1
+  samples:
+  - subject: 'Your receipt for order #12345'
+    headers: {}
+    has_unsubscribe: false
+- rule: shop-deals.example
+  count: 1
+  samples:
+  - subject: '48-hour sale: 30% off everything'
+    headers:
+      list-unsubscribe: <https://example.invalid/unsub>
+      list-unsubscribe-post: List-Unsubscribe=One-Click
+      precedence: bulk
+      feedback-id: campaign42:shop-deals:example
+    has_unsubscribe: true
+- rule: weekly-digest.example
+  count: 1
+  samples:
+  - subject: This week in review
+    headers:
+      list-unsubscribe: <https://example.invalid/unsub>
+      list-unsubscribe-post: List-Unsubscribe=One-Click
+      list-id: <weekly.digest.example>
+      precedence: bulk
+    has_unsubscribe: true
+- rule: talentbridge-partners.example
+  count: 1
+  samples:
+  - subject: Head of Engineering opportunity at a Series A startup
+    headers: {}
+    has_unsubscribe: false
+- rule: alice.friend@gmail.com
+  count: 1
+  samples:
+  - subject: Dinner Saturday?
+    headers: {}
+    has_unsubscribe: false
+

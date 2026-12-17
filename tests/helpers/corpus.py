@@ -28,7 +28,7 @@ from datetime import datetime, timezone
 from email.message import EmailMessage
 from email.utils import format_datetime
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Dict, List, Mapping, Optional, Set, Tuple
 
 LIEER_ACCOUNT = "test.gmail"
 OTHER_MAILDIR = "linkedin"
@@ -61,7 +61,7 @@ class CorpusMessage:
     extra_headers: Tuple[Tuple[str, str], ...] = ()
     # (maildir, file name) pairs; maildir is "lieer" or "other"
     files: Tuple[Tuple[str, str], ...] = ()
-    # tags added after `notmuch new` (new mail gets inbox + unread)
+    # tags added after `notmuch new` (new mail gets inbox + unread); "-inbox" removes one
     tags: Tuple[str, ...] = ()
 
 
@@ -246,8 +246,13 @@ class NotmuchCorpus:
         return set(out.split())
 
 
-def build_notmuch_corpus(base: Path, binary: str) -> NotmuchCorpus:
+def build_notmuch_corpus(
+    base: Path, binary: str, messages: Mapping[str, CorpusMessage] = CORPUS
+) -> NotmuchCorpus:
     """Write the corpus Maildirs and a notmuch config under base, index them.
+
+    messages defaults to CORPUS; a test may pass its own (NotmuchCorpus.tags
+    and message_files look keys up in CORPUS, so use run() for those).
 
     The caller must point NOTMUCH_CONFIG at the returned config_path for any
     code under test that runs notmuch itself (the conftest fixture does).
@@ -275,15 +280,15 @@ def build_notmuch_corpus(base: Path, binary: str) -> NotmuchCorpus:
     )
 
     dirs = {"lieer": db.lieer_maildir, "other": db.other_maildir}
-    for msg in CORPUS.values():
+    for msg in messages.values():
         data = render(msg)
         for where, name in msg.files:
             (dirs[where] / "cur" / name).write_bytes(data)
 
     db.run("new", "--quiet")
     batch = "".join(
-        f"{' '.join('+' + t for t in msg.tags)} -- id:{msg.message_id}\n"
-        for msg in CORPUS.values()
+        f"{' '.join(t if t[0] in '+-' else '+' + t for t in msg.tags)} -- id:{msg.message_id}\n"
+        for msg in messages.values()
         if msg.tags
     )
     if batch:
