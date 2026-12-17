@@ -7,6 +7,11 @@ The new path, beside the old pipeline (bead gmail-llm-labeler-cdj.4):
 
     -> notmuch_mail.apply (notmuch tag --batch), unless --dry-run
 
+State lives in notmuch: a message is done when it carries a category tag, and
+'label' adds "not tag:<category>" for every configured category to the query
+(exclude_done), whatever extract.notmuch_query says. A second run finds nothing
+to do. No state file, no database.
+
 Each message's lines are applied right away, then printed, so a run that is
 stopped keeps the messages it finished and the output lists only what was
 written. --dry-run prints the same lines and writes nothing.
@@ -18,7 +23,7 @@ nothing about whether the LLM is back.
 """
 
 import logging
-from typing import List, Optional, TextIO, Tuple
+from typing import List, Optional, Sequence, TextIO, Tuple
 
 from .classify import classify_email
 from .config import ConfigError, PathConfig
@@ -35,6 +40,21 @@ class TooManyFailures(Exception):
 
 
 KNOWN_ACTIONS = {"apply_label", "archive", "mark_as_read", "star", "apply_category_tab"}
+
+
+def exclude_done(query: str, categories: Sequence[str]) -> str:
+    """query, minus the mail that already carries a category tag (done).
+
+    Category names are quoted as notmuch query terms (inner quotes doubled),
+    so any name the config allows is matched exactly.
+    """
+    if not categories:
+        raise ValueError("no categories: cannot tell which mail is already done")
+    done = " or ".join('tag:"' + c.replace('"', '""') + '"' for c in categories)
+    # notmuch reads "*" as "all mail" only when it is the whole query.
+    if query.strip() == "*":
+        return f"not ({done})"
+    return f"({query}) and not ({done})"
 
 
 def decision_for(
@@ -100,7 +120,8 @@ def run(
     if lieer_maildir is None:
         raise ConfigError("extract.lieer_maildir is not set; 'label' reads only lieer's Maildir")
 
-    records = search(config.extract.notmuch_query, limit, lieer_maildir)
+    query = exclude_done(config.extract.notmuch_query, config.transform.categories)
+    records = search(query, limit, lieer_maildir)
     logger.info(f"label{' --dry-run' if dry_run else ''}: {len(records)} message(s) selected")
     llm_categorize = (llm or make_llm(config, paths)).categorize_email
     max_streak = config.transform.max_consecutive_failures
