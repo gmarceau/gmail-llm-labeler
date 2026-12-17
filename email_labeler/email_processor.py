@@ -1,12 +1,11 @@
 """Email processing utilities."""
 
 import logging
-import re
 from typing import Any, Dict, List, Optional
 
-from bs4 import BeautifulSoup
 from googleapiclient.discovery import Resource
 
+from .classify import strip_html
 from .gmail_utils import (
     CLASSIFICATION_METADATA_HEADERS,
     add_labels_to_email,
@@ -40,46 +39,8 @@ class EmailProcessor:
             self.gmail = get_gmail_client(port=8080)
 
     def strip_html(self, html_content: str) -> str:
-        """Remove HTML tags and extract text content. Replace images with size-based placeholders."""
-        soup = BeautifulSoup(html_content, "html.parser")
-
-        # Replace images with size-based placeholders before extracting text
-        for img in soup.find_all('img'):
-            width = img.get('width')
-            height = img.get('height')
-            alt = img.get('alt', '')
-
-            if width and height:
-                try:
-                    w = int(width)
-                    h = int(height)
-                    # Categorize by size
-                    if w <= 10 and h <= 10:
-                        placeholder = "[TRACKING-PIXEL]"
-                    elif w >= 500 or h >= 400:
-                        placeholder = f"[LARGE-IMAGE {width}x{height}]"
-                    else:
-                        placeholder = f"[IMAGE {width}x{height}]"
-                except ValueError:
-                    # Non-numeric dimensions (e.g., "100%")
-                    placeholder = f"[IMAGE {width}x{height}]"
-            else:
-                # No dimensions - use alt text if available
-                if alt:
-                    placeholder = f"[IMAGE: {alt}]"
-                else:
-                    placeholder = "[IMAGE]"
-
-            img.replace_with(placeholder)
-
-        text_content = soup.get_text(separator=" ", strip=True)
-        text_content = re.sub(r"\s+", " ", text_content).strip()
-
-        # Handle plain text emails with [image: alt] format (from text/plain MIME parts)
-        # Convert to our standard format: [IMAGE: alt]
-        text_content = re.sub(r'\[image:\s*([^\]]+)\]', r'[IMAGE: \1]', text_content, flags=re.IGNORECASE)
-
-        return text_content
+        """Remove HTML tags and extract text content (see email_labeler.classify.strip_html)."""
+        return strip_html(html_content)
 
     def fetch_emails_from_gmail(
         self, query: str = "is:unread", limit: Optional[int] = None, *, include_body: bool
