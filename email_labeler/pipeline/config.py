@@ -11,9 +11,19 @@ import os
 from typing import Dict, List, Literal, Optional
 
 import yaml
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 
 from ..config import ConfigError, PathsConfig
+from ..notmuch_mail import check_lieer_maildir
+
+# The Gmail query of the old pipeline, in notmuch terms: the inbox, minus two
+# labels the user keeps out of triage, minus mail that already has a category
+# tag (state lives in notmuch: a message with a category tag is done).
+DEFAULT_NOTMUCH_QUERY = (
+    "tag:inbox and not tag:CHAOC and not tag:paton-family"
+    " and not tag:main and not tag:marketing and not tag:newsletter"
+    " and not tag:transaction and not tag:cold-outreach"
+)
 
 
 class ExtractConfig(BaseModel):
@@ -25,6 +35,17 @@ class ExtractConfig(BaseModel):
     gmail_query: str = "is:unread"
     batch_size: int = 100
     max_results: Optional[int] = None
+    # notmuch path (bead gmail-llm-labeler-cdj): which mail to classify.
+    # notmuch_mail.search() puts path:"<lieer_maildir>/**" in front of the query,
+    # so mail outside lieer's Maildir (a LinkedIn Maildir, say) is never read.
+    notmuch_query: str = DEFAULT_NOTMUCH_QUERY
+    # lieer's Maildir, relative to notmuch's database.path, e.g. "me.gmail/mail".
+    lieer_maildir: Optional[str] = None
+
+    @field_validator("lieer_maildir")
+    @classmethod
+    def _check_lieer_maildir(cls, value: Optional[str]) -> Optional[str]:
+        return None if value is None else check_lieer_maildir(value)
 
 
 class EscalationConfig(BaseModel):
@@ -318,6 +339,8 @@ class PipelineConfig(BaseModel):
                     "gmail_query": self.extract.gmail_query,
                     "batch_size": self.extract.batch_size,
                     "max_results": self.extract.max_results,
+                    "notmuch_query": self.extract.notmuch_query,
+                    "lieer_maildir": self.extract.lieer_maildir,
                 },
                 "transform": {
                     "llm_service": self.transform.llm_service,
