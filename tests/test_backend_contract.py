@@ -21,7 +21,8 @@ check and the start of 'ollama serve' when it is down, the PATH fallback for
 the binary, the num_ctx ladder, the structured-output schema, the gpt-oss
 system prompt. TestOpenRouterWire pins what is particular to openrouter: the
 OpenAI-compatible route, the key read from its file at each call, no
-attribution headers, no response_format (the parse path), no retries. The
+attribution headers, structured output (response_format json_schema strict,
+provider.require_parameters, reasoning effort low; step 3g), no retries. The
 unit tests in test_llm_service.py cover the same with
 mocks. When the backend interface was extracted (step 3b) these tests kept
 their assertions; only the patch targets moved from llm_service to
@@ -184,6 +185,11 @@ def test_request_carries_model_and_the_email(
         pytest.param('{"category": "spam", "explanation": "x"}', id="unknown-category"),
         pytest.param('{"category": "", "explanation": "x"}', id="empty-category"),
         pytest.param("", id="empty-content"),
+        # A good answer wrapped in a markdown fence (z-ai/glm-5.3-flash, step
+        # 3e): the shared parser stays strict, so this is still a failure.
+        pytest.param(
+            '```json\n{"category": "main", "explanation": "x"}\n```', id="fenced-json"
+        ),
     ],
 )
 def test_malformed_answer_raises(
@@ -504,19 +510,38 @@ class TestOpenRouterWire:
         backend.complete([{"role": "user", "content": "hi"}], CATEGORIES)
         assert fake_llm.requests[0]["headers"]["authorization"] == f"Bearer {DUMMY_KEY}"
 
-    def test_request_body_is_the_parse_path(
+    def test_request_body_asks_for_structured_output(
         self, service: Callable[..., LLMService], fake_llm: FakeLLMServer
     ) -> None:
-        """Plain chat completion: model, messages, temperature, max_tokens, no
-        response_format (structured output is undecided; step 3e reports on it)."""
+        """Structured output only (user decision 2026-12-17, step 3g): a strict
+        json_schema whose category enum is the configured labels, and
+        provider.require_parameters so OpenRouter routes only to providers that
+        honor it. Reasoning effort low (user decision); max_tokens stays 500."""
         fake_llm.script(["main"])
         service(model="z-ai/some-model").categorize_email(EMAIL)
         body = fake_llm.requests[0]["json"]
         assert body["model"] == "z-ai/some-model"
         assert body["temperature"] == 0.0
         assert body["max_tokens"] == 500
-        assert "response_format" not in body
         assert body.get("stream") in (None, False)
+        assert body["response_format"] == {
+            "type": "json_schema",
+            "json_schema": {
+                "name": "email_category",
+                "strict": True,
+                "schema": {
+                    "type": "object",
+                    "properties": {
+                        "category": {"type": "string", "enum": CATEGORIES},
+                        "explanation": {"type": "string"},
+                    },
+                    "required": ["category", "explanation"],
+                    "additionalProperties": False,
+                },
+            },
+        }
+        assert body["provider"] == {"require_parameters": True}
+        assert body["reasoning"] == {"effort": "low"}
 
     def test_no_attribution_headers(self, service: Callable[..., LLMService], fake_llm: FakeLLMServer) -> None:
         fake_llm.script(["main"])

@@ -10,7 +10,7 @@ import httpx
 from plumbum import local
 
 from .config import OLLAMA_BASE_URL
-from .llm_backend import ChatMessage
+from .llm_backend import ChatMessage, category_schema
 
 # Response budget per request (ollama num_predict).
 MAX_TOKENS = 500
@@ -140,14 +140,7 @@ class OllamaBackend:
                 "model": self.model,
                 "messages": list(messages),
                 "stream": False,
-                "format": {
-                    "type": "object",
-                    "properties": {
-                        "category": {"type": "string", "enum": list(categories)},
-                        "explanation": {"type": "string"},
-                    },
-                    "required": ["category", "explanation"],
-                },
+                "format": category_schema(categories),
                 "options": {
                     "num_ctx": num_ctx(messages),
                     "temperature": self.temperature,

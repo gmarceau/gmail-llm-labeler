@@ -6,10 +6,14 @@ config touches no file and no network. The key goes only into the request's
 Authorization header. It is never logged or printed, and never put in an
 exception's text: errors about the key file name the file, not its content.
 
-Request options (step 3c, user decision 2026-12-17): the parse path only. The
-request asks for plain text and the shared parser in LLMService checks the
-answer. No response_format json_schema until the user decides on structured
-output (step 3e reports which models support it). No app-attribution headers
+Request options (step 3g, user decisions 2026-12-17): structured output only.
+The request carries response_format json_schema (strict) with the category
+enum, and provider.require_parameters so OpenRouter routes only to providers
+that honor it. The shared parser in LLMService is unchanged and still checks
+the answer: a reply wrapped in a markdown fence (what z-ai/glm-5.3-flash sends
+without a schema, step 3e) fails. Reasoning effort low: the model reasons by
+default and that spends max_tokens. Step 3c had the parse path only (plain
+text, no response_format); 3g replaced it. No app-attribution headers
 (HTTP-Referer, X-Title).
 """
 
@@ -17,13 +21,27 @@ from pathlib import Path
 from typing import Sequence
 
 from openai import OpenAI
+from openai.types.shared_params import ResponseFormatJSONSchema
 
-from .llm_backend import ChatMessage
+from .llm_backend import ChatMessage, category_schema
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 
 # Response budget per request (OpenAI max_tokens), as ollama's num_predict.
 MAX_TOKENS = 500
+
+
+def response_format(categories: Sequence[str]) -> ResponseFormatJSONSchema:
+    """The json_schema response_format. Strict mode wants additionalProperties
+    false on every object, which ollama's format does not need."""
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "email_category",
+            "strict": True,
+            "schema": {**category_schema(categories), "additionalProperties": False},
+        },
+    }
 
 
 class OpenRouterKeyError(RuntimeError):
@@ -72,12 +90,11 @@ class OpenRouterBackend:
     def complete(self, messages: Sequence[ChatMessage], categories: Sequence[str]) -> str:
         """Call /chat/completions and return the answer text.
 
-        categories is unused: the parse path does not constrain the answer.
+        categories becomes the enum of the json_schema response_format.
         A client per call, so the key is read at call time and held only for
         this request. max_retries=0: the SDK retries 429 and 5xx by default,
         and here one failure is one failed message, counted by the label run.
         """
-        del categories
         client = OpenAI(
             api_key=read_key(self.key_file),
             base_url=self.base_url,
@@ -90,6 +107,12 @@ class OpenRouterBackend:
                 messages=[{"role": m["role"], "content": m["content"]} for m in messages],  # type: ignore[misc]
                 temperature=self.temperature,
                 max_tokens=MAX_TOKENS,
+                response_format=response_format(categories),
+                # OpenRouter-only fields, not in the SDK's signature.
+                extra_body={
+                    "provider": {"require_parameters": True},
+                    "reasoning": {"effort": "low"},
+                },
             )
         finally:
             client.close()
