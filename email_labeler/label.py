@@ -27,9 +27,11 @@ nothing about whether the LLM is back.
 import logging
 from typing import List, Optional, Sequence, TextIO, Tuple
 
+from plumbum import local
+
 from .classify import classify_email
-from .config import ConfigError, PathConfig
-from .label_config import LabelConfig, LabelLoad
+from .config import ConfigError, get_default_log_dir
+from .label_config import LabelConfig, LabelLoad, LabelPaths
 from .llm_service import LLMService
 from .notmuch_mail import apply, search
 from .pipeline.base import EmailRecord
@@ -84,9 +86,19 @@ def decision_for(
     )
 
 
-def make_llm(config: LabelConfig, paths: Optional[PathConfig] = None) -> LLMService:
-    """The LLM service for the config. paths (from the same --config) says where
-    its logs go; without it they go to config.py's import-time defaults."""
+def _log_path(value: Optional[str], default_name: str) -> str:
+    """A log path from the paths: block, absolute, its directory created.
+    Unset, it is default_name in the default log directory; no env var is read."""
+    path = local.path(value) if value else local.path(str(get_default_log_dir())) / default_name
+    path.dirname.mkdir()
+    return str(path)
+
+
+def make_llm(config: LabelConfig, paths: Optional[LabelPaths] = None) -> LLMService:
+    """The LLM service for the config. paths (the same file's paths: block)
+    says where its logs go, a log it leaves unset going to the default log
+    directory. Without paths, the logs go to llm_service's import-time
+    defaults."""
     t = config.transform
     return LLMService(
         categories=list(t.categories),
@@ -98,8 +110,10 @@ def make_llm(config: LabelConfig, paths: Optional[PathConfig] = None) -> LLMServ
         timeout=t.timeout,
         system_prompt=t.system_prompt,
         user_prompt=t.user_prompt,
-        llm_log_file=str(paths.llm_log_file) if paths else None,
-        error_log_file=str(paths.error_log_file) if paths else None,
+        llm_log_file=_log_path(paths.llm_log_file, "llm_interactions.json") if paths else None,
+        error_log_file=(
+            _log_path(paths.error_log_file, "categorization_errors.log") if paths else None
+        ),
     )
 
 
@@ -109,7 +123,7 @@ def run(
     out: TextIO,
     dry_run: bool,
     llm: Optional[LLMService] = None,
-    paths: Optional[PathConfig] = None,
+    paths: Optional[LabelPaths] = None,
 ) -> int:
     """Classify the mail the query selects, apply its tag lines and print them.
 

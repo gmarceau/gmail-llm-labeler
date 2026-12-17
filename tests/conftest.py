@@ -385,6 +385,9 @@ def isolate_llm_logs(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "email_labeler.llm_service.ERROR_LOG_FILE", str(tmp_path / "categorization_errors.log")
     )
+    # 'label' resolves a log its config leaves unset in the default log dir
+    # (from-imported, so patched in label's namespace).
+    monkeypatch.setattr("email_labeler.label.get_default_log_dir", lambda: tmp_path / "default-logs")
 
 
 @pytest.fixture

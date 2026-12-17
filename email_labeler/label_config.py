@@ -13,17 +13,24 @@ under the same key names:
                llm_body_mode, llm_body_head_lines, escalation
     load:      category_actions, default_actions, category_tab_map
 
-Loading fails fast (ConfigError): an unknown key, a wrong type, a missing
-required value, an unknown action or tab, a setting for a category that is not
+Loading goes through misty-config (load_label_file): with a file named
+(--config FILE), that one file; with none, the repo's config/default.yml with
+config/local.yml (gitignored) deep-merged over it. A string value of the form
+${VAR} is replaced by that environment variable; no other environment variable
+is read (LLM_LOG_FILE and the like do not override paths:).
+
+Loading fails fast (misty_config.ConfigError): an unknown key, a wrong type,
+a missing required value, an unknown action or tab, a setting for a category that is not
 in the list, a sender rule whose value is not a category. A key the old
 pipeline had and 'label' dropped (REMOVED_KEYS) gives one error that names
 every such key in the file and says what replaced it.
 """
 
-import os
 from typing import Any, Dict, List, Literal, Mapping, Optional, Tuple
 
+import misty_config
 import yaml
+from plumbum import LocalPath, local
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from .config import ConfigError
@@ -88,10 +95,19 @@ def read_sender_rules_file(sender_rules_file: str, config_path: str) -> Tuple[Di
     Checks the file's shape only (a mapping with no other keys); the caller
     checks the value types. Shared with the old pipeline's PipelineConfig.
     """
-    rules_path = os.path.join(os.path.dirname(os.path.abspath(config_path)), sender_rules_file)
+    base_dir = local.path(config_path).dirname
+    return read_sender_rules_relative_to(sender_rules_file, base_dir, config_path)
+
+
+def read_sender_rules_relative_to(
+    sender_rules_file: str, base_dir: LocalPath, config_path: str
+) -> Tuple[Dict[str, Any], str]:
+    """read_sender_rules_file, with the rules file relative to base_dir (the
+    directory of the config file, or the config/ directory of the cascade)."""
+    rules_file = base_dir / sender_rules_file
+    rules_path = str(rules_file)
     try:
-        with open(rules_path) as rf:
-            rules_data = yaml.safe_load(rf) or {}
+        rules_data = yaml.safe_load(rules_file.read()) or {}
     except OSError as e:
         raise ConfigError(
             f"Could not read sender_rules_file {sender_rules_file!r} "
@@ -262,48 +278,60 @@ class LabelConfig(_Strict):
 
     @classmethod
     def from_yaml(cls, path: str) -> "LabelConfig":
-        """Load and check the config file. Raises ConfigError, naming the file."""
-        try:
-            with open(path) as f:
-                data = yaml.safe_load(f) or {}
-        except OSError as e:
-            raise ConfigError(f"Could not read config file {path!r}: {e}") from e
-        if not isinstance(data, dict):
-            raise ConfigError(
-                f"Config file {path!r} must contain a top-level mapping, got {type(data).__name__}"
-            )
+        """The `pipeline:` block of one config file (see load_label_file)."""
+        return load_label_file(path).pipeline
 
+
+class LabelFile(_Strict):
+    """The whole file: `paths:` and `pipeline:`. Unknown top-level keys fail."""
+
+    paths: LabelPaths = LabelPaths()
+    pipeline: LabelConfig
+
+    @model_validator(mode="before")
+    @classmethod
+    def _check_removed_keys(cls, data: Any) -> Any:
         removed = removed_keys_in(data)
         if removed:
-            raise ConfigError(
-                f"Config file {path!r} has key(s) that were removed; delete them:\n  "
-                + "\n  ".join(removed)
-            )
+            raise ValueError("key(s) that were removed; delete them:\n  " + "\n  ".join(removed))
+        return data
 
+
+def default_config_dir() -> str:
+    """The repo's config/ directory (config/default.yml and config/local.yml)."""
+    return str(misty_config.find_config_dir(__file__))
+
+
+def load_label_file(path: Optional[str] = None, config_dir: Optional[str] = None) -> LabelFile:
+    """Load and check the config of 'label'. Raises misty_config.ConfigError.
+
+    With path, that one file; without, the misty cascade in config_dir
+    (default: default_config_dir()). A sender_rules_file is relative to the
+    file, or to config_dir.
+    """
+    if path is not None:
+        source, base_dir = path, local.path(path).dirname
+        loaded = misty_config.load_file(path, LabelFile)
+    else:
+        config_dir = config_dir or default_config_dir()
+        source, base_dir = config_dir, local.path(config_dir)
+        loaded = misty_config.load(config_dir, LabelFile)
+
+    # The models are frozen, so a sender_rules_file is merged into the dumped
+    # config and the whole file is built again. The first build passed, so an
+    # error now can only come from the rules file's values.
+    transform = loaded.pipeline.transform
+    rules_source = source
+    if transform.sender_rules_file:
+        rules, rules_source = read_sender_rules_relative_to(
+            transform.sender_rules_file, base_dir, source
+        )
+        data = loaded.model_dump()
+        data["pipeline"]["transform"].update(rules)
         try:
-            _LabelFile(**data)
-            config = cls(**data["pipeline"])
+            loaded = LabelFile.model_validate(data)
         except ValidationError as e:
-            raise ConfigError(f"Invalid config in {path!r}:\n{e}") from e
+            raise invalid_sender_rules_file(e, rules_source, source) from e
 
-        # The models are frozen, so a sender_rules_file is merged into the raw
-        # transform block and the whole config is built again. The first build
-        # passed, so an error now can only come from the rules file's values.
-        rules_source = path
-        if config.transform.sender_rules_file:
-            rules, rules_source = read_sender_rules_file(config.transform.sender_rules_file, path)
-            pipeline = data["pipeline"]
-            try:
-                config = cls(**{**pipeline, "transform": {**pipeline["transform"], **rules}})
-            except ValidationError as e:
-                raise invalid_sender_rules_file(e, rules_source, path) from e
-
-        check_sender_rule_values(config.transform, rules_source, path)
-        return config
-
-
-class _LabelFile(_Strict):
-    """The top level of the file: unknown top-level keys fail here."""
-
-    paths: Optional[LabelPaths] = None
-    pipeline: Dict[str, Any]
+    check_sender_rule_values(loaded.pipeline.transform, rules_source, source)
+    return loaded

@@ -27,7 +27,8 @@ venv/bin/python -m email_labeler.pipeline.cli label --config examples/label.yaml
 
 `examples/label.yaml` is a small config for this command. Before you use it
 on your own mail, set `extract.lieer_maildir` in it (see
-[docs/CONFIGURATION.md](docs/CONFIGURATION.md)).
+[docs/CONFIGURATION.md](docs/CONFIGURATION.md)). Without `--config`, `label`
+reads `config/default.yml` with your `config/local.yml` merged over it.
 
 On the test database, with the test LLM, both commands print:
 
@@ -276,10 +277,10 @@ in `transform.categories`.
 
 Apart from the tags, only the LLM service's two log files, as in the legacy
 pipeline: each LLM answer goes to `paths.llm_log_file` and each failure to
-`paths.error_log_file`, both from the file given with `--config`. Without a
-`paths:` block they go to `~/.local/share/gmail-llm-labeler/logs/`. The env
-vars `LLM_LOG_FILE` and `ERROR_LOG_FILE` win over the file. `--dry-run`
-writes these logs too.
+`paths.error_log_file`, both from the config. Without a `paths:` block they
+go to `~/.local/share/gmail-llm-labeler/logs/`. The env vars `LLM_LOG_FILE`
+and `ERROR_LOG_FILE` are not read (write `${LLM_LOG_FILE}` in the file to use
+one). `--dry-run` writes these logs too.
 
 It changes no message file and no Gmail label.
 

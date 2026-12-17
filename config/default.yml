@@ -1,0 +1,34 @@
+# The config of 'label' when no --config is given (misty-config cascade):
+# this file, with config/local.yml (gitignored, optional) deep-merged over it.
+# Put your own settings in config/local.yml, e.g.
+#
+#   pipeline:
+#     extract:
+#       lieer_maildir: me.gmail/mail
+#     transform:
+#       sender_rules_file: ../sender_rules.yaml   # relative to config/
+#
+# A value written ${VAR} is read from the environment variable VAR.
+# docs/CONFIGURATION.md lists every key; examples/label.yaml is a commented example.
+pipeline:
+  extract:
+    # lieer's Maildir, relative to notmuch's database.path. Required.
+    lieer_maildir: me.gmail/mail
+  transform:
+    llm_service: ollama
+    model: "qwen2.5:7b"
+    categories:
+      - transaction
+      - newsletter
+      - marketing
+      - cold-outreach
+      - main
+  load:
+    category_tab_map:
+      transaction: updates
+      newsletter: forums
+      marketing: updates
+      main: primary
+    category_actions:
+      cold-outreach: [apply_label, archive]
+    default_actions: [apply_label, apply_category_tab]

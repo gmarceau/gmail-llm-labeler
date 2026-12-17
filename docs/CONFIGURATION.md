@@ -6,9 +6,16 @@ This part covers the new tool, which reads mail through notmuch. The legacy
 parts below it (from "Quick Start" on) are removed at the cutover (bead
 gmail-llm-labeler-9fs.2).
 
-`label` takes all its settings from the one file given with `--config`.
-`examples/label.yaml` is a small working file; USAGE_GUIDE.md describes the
-command.
+`label` takes all its settings from the one file given with `--config`,
+read alone. Without `--config` it reads `config/default.yml` (in the repo)
+with `config/local.yml` (gitignored, optional) merged over it: a mapping in
+`local.yml` merges key by key, any other value replaces the default. Put your
+own settings in `config/local.yml`. `examples/label.yaml` is a small working
+file; USAGE_GUIDE.md describes the command.
+
+A value written `${VAR}` (the whole string) is read from the environment
+variable `VAR`; an unset or empty variable stops the command. No other
+environment variable changes the config.
 
 The file is checked in full before any mail is read. A key that is not listed
 here, a value of the wrong type or a missing required value stops the command
@@ -20,7 +27,8 @@ venv/bin/python -m email_labeler.pipeline.cli validate-config examples/label.yam
 
 It prints `✓ Configuration file is valid: examples/label.yaml` and a short
 summary, and exits with code 0. For a wrong file it prints the error and
-exits with code 1.
+exits with code 1. With no file named it checks `config/default.yml` plus
+`config/local.yml`.
 
 ### The smallest file
 
@@ -91,8 +99,10 @@ that is not in `transform.categories`.
 | `llm_log_file` | `~/.local/share/gmail-llm-labeler/logs/llm_interactions.json` | Each LLM answer. |
 | `error_log_file` | `~/.local/share/gmail-llm-labeler/logs/categorization_errors.log` | Each LLM failure. |
 
-The env vars `LLM_LOG_FILE` and `ERROR_LOG_FILE` win over the file. The env
-var `OLLAMA_BASE_URL` says where ollama is (default
+The env vars `LLM_LOG_FILE` and `ERROR_LOG_FILE` are not read by `label`;
+write `llm_log_file: ${LLM_LOG_FILE}` to take a path from the environment.
+`sender_rules_file` is relative to the file given with `--config`, or to
+`config/` without one. The env var `OLLAMA_BASE_URL` says where ollama is (default
 `http://localhost:11434/v1`).
 
 ### `extract.lieer_maildir`

@@ -7,6 +7,10 @@ It fails fast at load: an unknown key, a wrong type, a missing required value
 pipeline had and 'label' dropped gives one error that names every such key in
 the file and says it was removed.
 
+Loaded through misty-config (bead 9fs.10): --config FILE is that one file,
+${VAR} references substituted; with no --config, the repo's config/default.yml
+with config/local.yml deep-merged over it. Errors are misty_config.ConfigError.
+
 Pure: no notmuch, no LLM. validate-config checks this config and exits 0 or 1.
 """
 
@@ -15,13 +19,14 @@ from pathlib import Path
 
 import pytest
 import yaml
+from misty_config import ConfigError
 from pydantic import ValidationError
 
-from email_labeler.config import ConfigError
-from email_labeler.label_config import LabelConfig, LabelEscalation, LabelPaths
+from email_labeler.label_config import LabelConfig, LabelEscalation, LabelPaths, load_label_file
 from email_labeler.pipeline import cli
 
 EXAMPLE = Path(__file__).parent.parent / "examples" / "label.yaml"
+REPO_DEFAULT = Path(__file__).parent.parent / "config" / "default.yml"
 
 
 def minimal():
@@ -92,6 +97,65 @@ def test_full_config_loads(tmp_path):
 
 def test_the_example_loads():
     LabelConfig.from_yaml(str(EXAMPLE))
+
+
+def test_the_repo_default_config_loads():
+    LabelConfig.from_yaml(str(REPO_DEFAULT))
+
+
+# --- layers: one file, or the config/ cascade; ${VAR} from the environment -------
+
+
+def test_env_var_reference_is_substituted(tmp_path, monkeypatch):
+    monkeypatch.setenv("LABEL_TEST_MODEL", "llama3:8b")
+    data = minimal()
+    data["pipeline"]["transform"]["model"] = "${LABEL_TEST_MODEL}"
+    assert load(tmp_path, data).transform.model == "llama3:8b"
+
+
+def test_unset_env_var_reference_fails_naming_the_key(tmp_path, monkeypatch):
+    monkeypatch.delenv("LABEL_TEST_MODEL", raising=False)
+    data = minimal()
+    data["pipeline"]["transform"]["model"] = "${LABEL_TEST_MODEL}"
+    with pytest.raises(ConfigError, match="pipeline.transform.model"):
+        load(tmp_path, data)
+
+
+@pytest.mark.parametrize("key", ["LLM_LOG_FILE", "ERROR_LOG_FILE"])
+def test_path_env_vars_do_not_override_the_file(tmp_path, monkeypatch, key):
+    monkeypatch.setenv(key, str(tmp_path / "from-env"))
+    data = minimal()
+    data["paths"] = {"llm_log_file": "/x/llm.json", "error_log_file": "/x/err.log"}
+    paths = load_label_file(str(write(tmp_path, data))).paths
+    assert (paths.llm_log_file, paths.error_log_file) == ("/x/llm.json", "/x/err.log")
+
+
+def test_config_file_ignores_a_sibling_local_yml(tmp_path):
+    write(tmp_path, {"pipeline": {"transform": {"model": "other"}}}, name="local.yml")
+    assert load(tmp_path, minimal()).transform.model == "qwen2.5:7b"
+
+
+def test_without_a_config_file_the_cascade_is_read(tmp_path):
+    write(tmp_path, minimal(), name="default.yml")
+    write(tmp_path, {"pipeline": {"transform": {"model": "other"}}}, name="local.yml")
+    config = load_label_file(None, config_dir=str(tmp_path)).pipeline
+    assert config.transform.model == "other"  # local.yml wins
+    assert config.transform.categories == ("transaction", "newsletter", "main")  # merged
+
+
+def test_cascade_sender_rules_file_is_relative_to_the_config_dir(tmp_path):
+    (tmp_path / "rules.yaml").write_text(yaml.safe_dump({"sender_rules": {"a@b.com": "main"}}))
+    write(tmp_path, minimal(), name="default.yml")
+    write(tmp_path, {"pipeline": {"transform": {"sender_rules_file": "rules.yaml"}}}, name="local.yml")
+    config = load_label_file(None, config_dir=str(tmp_path)).pipeline
+    assert config.transform.sender_rules == {"a@b.com": "main"}
+
+
+def test_cascade_checks_removed_keys_in_local_yml(tmp_path):
+    write(tmp_path, minimal(), name="default.yml")
+    write(tmp_path, {"pipeline": {"sync": {}}}, name="local.yml")
+    with pytest.raises(ConfigError, match="pipeline.sync"):
+        load_label_file(None, config_dir=str(tmp_path))
 
 
 def test_sender_rules_file_is_loaded(tmp_path):
@@ -369,6 +433,17 @@ def test_validate_config_removed_key_exits_1(tmp_path, monkeypatch, capsys):
     assert code == 1
     assert "pipeline.sync" in out.err
     assert "removed" in out.err
+
+
+def test_validate_config_without_a_file_reads_the_cascade(tmp_path, monkeypatch, capsys):
+    write(tmp_path, minimal(), name="default.yml")
+    write(tmp_path, {"pipeline": {"transform": {"model": "from-local"}}}, name="local.yml")
+    monkeypatch.setattr("email_labeler.label_config.default_config_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(sys, "argv", ["gmail-pipeline", "validate-config"])
+    code = cli.main()
+    out = capsys.readouterr()
+    assert code == 0
+    assert "from-local" in out.out
 
 
 def test_validate_config_missing_file_exits_1(tmp_path, monkeypatch, capsys):

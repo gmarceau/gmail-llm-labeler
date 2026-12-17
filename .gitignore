@@ -115,3 +115,6 @@ docs/DESIGN_DOCUMENT.md
 .dolt/
 .beads-credential-key
 .beads/proxieddb/
+
+# label config cascade: local overrides of config/default.yml
+config/local.yml

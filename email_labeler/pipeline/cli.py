@@ -8,14 +8,15 @@ import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import misty_config
 import pydash
 import yaml
 
 from .. import label as label_module
-from ..config import ConfigError, PathConfig
+from ..config import PathConfig
 from ..database import EmailDatabase
 from ..gmail_utils import extract_address, extract_domain
-from ..label_config import LabelConfig
+from ..label_config import default_config_dir, load_label_file
 from ..notmuch_mail import NotmuchError
 from .config import PipelineConfig
 from .orchestrator import EmailPipeline
@@ -157,7 +158,10 @@ Examples:
     validate_parser = subparsers.add_parser(
         "validate-config", help="Check a config file for 'label'"
     )
-    validate_parser.add_argument("config", type=str, help="Path to configuration file to validate")
+    validate_parser.add_argument(
+        "config", type=str, nargs="?",
+        help="Configuration file to validate (default: config/default.yml + config/local.yml)",
+    )
 
     # Show metrics command
     metrics_parser = subparsers.add_parser("show-metrics", help="Show metrics from the last run")
@@ -170,8 +174,9 @@ Examples:
     label_parser = subparsers.add_parser(
         "label", help="Classify mail from notmuch and write the tags (notmuch tag --batch)"
     )
-    label_parser.add_argument("--config", "-c", type=str, required=True,
-                              help="Path to configuration YAML file")
+    label_parser.add_argument("--config", "-c", type=str,
+                              help="Configuration YAML file, read alone "
+                                   "(default: config/default.yml + config/local.yml)")
     label_parser.add_argument("--dry-run", action="store_true",
                               help="Print the tag lines; write no tag")
     label_parser.add_argument("--limit", type=int, help="Classify at most this many messages")
@@ -312,12 +317,12 @@ def generate_config(args):
 def validate_config(args):
     """Check a config file for 'label'. Exit 0 if valid, 1 if not."""
     try:
-        config = LabelConfig.from_yaml(args.config)
-    except ConfigError as e:
+        config = load_label_file(args.config).pipeline
+    except misty_config.ConfigError as e:
         print(f"✗ Configuration file is invalid: {e}", file=sys.stderr)
         return 1
     t = config.transform
-    print(f"✓ Configuration file is valid: {args.config}")
+    print(f"✓ Configuration file is valid: {args.config or default_config_dir()}")
     print("\nConfiguration summary:")
     print(f"  lieer Maildir: {config.extract.lieer_maildir}")
     print(f"  LLM: {t.llm_service} (model: {t.model})")
@@ -383,13 +388,14 @@ def show_metrics(args):
 def label(args):
     """'label': the notmuch path. Writes the tags; --dry-run only prints them."""
     try:
-        config = LabelConfig.from_yaml(args.config)
-        # The LLM logs go to this config's paths, not the CONFIG_FILE env var's.
-        paths = PathConfig(config_file=args.config)
+        loaded = load_label_file(args.config)
+        # The LLM logs go to this config's paths:, not the CONFIG_FILE env var's.
         failures = label_module.run(
-            config, args.limit, sys.stdout, dry_run=args.dry_run, paths=paths
+            loaded.pipeline, args.limit, sys.stdout, dry_run=args.dry_run, paths=loaded.paths
         )
-    except (ConfigError, NotmuchError, ValueError, label_module.TooManyFailures) as e:
+    except (
+        misty_config.ConfigError, NotmuchError, ValueError, label_module.TooManyFailures
+    ) as e:
         _log.error(f"label: {e}")
         return 1
     if failures:

@@ -150,3 +150,28 @@ def test_label_writes_the_llm_logs_to_the_configs_paths(
     assert (logs / "errors.log").read_text().strip()
     assert not Path(llm_service_module.LLM_LOG_FILE).exists()
     assert not Path(llm_service_module.ERROR_LOG_FILE).exists()
+
+
+def test_label_without_paths_logs_to_the_default_log_dir(
+    notmuch_db, ollama, config_file, tmp_path, monkeypatch, capsys
+):
+    """With no paths: block, the LLM logs go to the default log directory
+    (~/.local/share/gmail-llm-labeler/logs, here redirected to tmp_path by the
+    autouse isolate_llm_logs fixture). LLM_LOG_FILE and ERROR_LOG_FILE are not
+    read (bead 9fs.10: the only env layer is ${VAR} in the file)."""
+    from email_labeler import label as label_module
+    from tests.helpers.fake_llm import FakeReply
+
+    monkeypatch.setenv("LLM_LOG_FILE", str(tmp_path / "env" / "llm.json"))
+    monkeypatch.setenv("ERROR_LOG_FILE", str(tmp_path / "env" / "errors.log"))
+    assert "paths" not in yaml.safe_load(config_file.read_text())
+    ollama.script([FakeReply(status=500)])
+
+    code, _ = run_cli(monkeypatch, capsys, "label", "--config", str(config_file), "--dry-run")
+    assert code == 1
+
+    logs = Path(label_module.get_default_log_dir())
+    assert str(logs).startswith(str(tmp_path))
+    assert (logs / "llm_interactions.json").read_text().strip()
+    assert (logs / "categorization_errors.log").read_text().strip()
+    assert not (tmp_path / "env").exists()
