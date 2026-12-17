@@ -2,11 +2,10 @@
 
 from pathlib import Path
 from typing import Iterator, List
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
-from email_labeler.llm_service import LLMService
 from tests.helpers import DUMMY_KEY, live_data_guard, network_guard
 from tests.helpers.corpus import NotmuchCorpus, build_notmuch_corpus, notmuch_binary
 from tests.helpers.fake_llm import FakeLLMServer
@@ -25,35 +24,6 @@ def no_live_data_access() -> Iterator[None]:
     caught = list(live_data_guard.violations)
     live_data_guard.violations.clear()
     assert not caught, "test touched the live data dir:\n" + "\n".join(caught)
-
-
-@pytest.fixture
-def mock_openai_client() -> MagicMock:
-    """Create a mock OpenAI client."""
-    mock_client = MagicMock()
-
-    # Mock chat completion response
-    mock_response = MagicMock()
-    mock_response.choices = [MagicMock()]
-    mock_response.choices[0].message.content = (
-        '{"category": "Work", "explanation": "Business related email"}'
-    )
-
-    mock_client.chat.completions.create.return_value = mock_response
-
-    return mock_client
-
-
-@pytest.fixture
-def real_llm_service(mock_openai_client: MagicMock) -> LLMService:
-    """Create a real LLMService instance with mocked client."""
-
-    return LLMService(
-        categories=["Marketing", "Work", "Personal", "Bills", "Newsletters", "Other"],
-        max_content_length=4000,
-        llm_client=mock_openai_client,
-        model="gpt-3.5-turbo",
-    )
 
 
 @pytest.fixture(autouse=True)

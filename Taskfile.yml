@@ -1,47 +1,8 @@
 version: "3"
 
 vars:
-  # What 'check' lints and type-checks: the package and its tests, except
-  # the files a later cutover step rewrites (direct OpenAI: llm_service.py
-  # and its tests). That step adds them back.
-  LABEL_PATH: >-
-    email_labeler/__init__.py
-    email_labeler/classify.py
-    email_labeler/cli.py
-    email_labeler/config.py
-    email_labeler/errors.py
-    email_labeler/headers.py
-    email_labeler/label.py
-    email_labeler/label_config.py
-    email_labeler/llm_backend.py
-    email_labeler/llm_log.py
-    email_labeler/notmuch_mail.py
-    email_labeler/ollama_backend.py
-    email_labeler/openrouter_backend.py
-    email_labeler/review_senders.py
-    email_labeler/tag_lines.py
-    tests/conftest.py
-    tests/test_backend_contract.py
-    tests/test_classify.py
-    tests/test_cli.py
-    tests/test_default_config.py
-    tests/test_golden_record.py
-    tests/test_harness.py
-    tests/test_headers.py
-    tests/test_label_abort.py
-    tests/test_label_apply.py
-    tests/test_label_config.py
-    tests/test_label_dry_run.py
-    tests/test_label_idempotence.py
-    tests/test_live_data_guard.py
-    tests/test_llm_backend.py
-    tests/test_llm_log.py
-    tests/test_no_gmail_api.py
-    tests/test_notmuch_mail.py
-    tests/test_on_demand_backend.py
-    tests/test_review_senders.py
-    tests/test_tag_lines.py
-    tests/helpers
+  # What 'check' lints and type-checks: the whole package and its tests.
+  LABEL_PATH: email_labeler tests
 
 tasks:
   test:

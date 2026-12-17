@@ -6,9 +6,6 @@ import time
 from datetime import datetime
 from typing import Dict, List, Optional, Tuple
 
-from openai import OpenAI
-
-from .config import OPENAI_API_KEY
 from .llm_backend import ChatMessage, LLMBackend
 from .ollama_backend import OllamaBackend
 
@@ -40,17 +37,13 @@ Respond with a JSON object:
 }}"""
 
 
-# The two supported services. Which one to call is config
-# (transform.llm_service -> LLMService(service=...)), not environment.
-_SUPPORTED_SERVICES = ("openai", "ollama")
+# The services LLMService builds a backend for itself. label builds its
+# backend (ollama, or openrouter on demand) and passes it in.
+_SUPPORTED_SERVICES = ("ollama",)
 
 # Model used when the caller doesn't pass one. label always passes
 # config.transform.model; these defaults only serve standalone LLMService use.
-_DEFAULT_MODELS = {"openai": "gpt-4o-mini", "ollama": "llama3.1"}
-
-# Response budget per request for the direct openai service (OpenAI
-# max_tokens). The ollama backend has its own (ollama_backend.MAX_TOKENS).
-_MAX_TOKENS = 500
+_DEFAULT_MODELS = {"ollama": "llama3.1"}
 
 
 class LLMService:
@@ -58,20 +51,17 @@ class LLMService:
 
     The shared part lives here: prompt rendering, truncation, response
     parsing, the interaction and error logs. The request itself goes to a
-    backend (llm_backend.LLMBackend): ollama_backend.OllamaBackend for the
-    "ollama" service. The direct "openai" service predates the interface and
-    stays inline until slice 5 deletes it.
+    backend (llm_backend.LLMBackend): the one passed in, or an
+    ollama_backend.OllamaBackend for the "ollama" service.
     """
 
     def __init__(
         self,
         categories: List[str],
         max_content_length: int = 4000,
-        llm_client: Optional[OpenAI] = None,
         model: Optional[str] = None,
-        service: str = "openai",
+        service: str = "ollama",
         gpt_oss_reasoning: str = "medium",
-        lazy_init: bool = False,
         system_prompt: Optional[str] = None,
         user_prompt: Optional[str] = None,
         temperature: float = 0.0,
@@ -80,27 +70,22 @@ class LLMService:
         error_log_file: Optional[str] = None,
         backend: Optional[LLMBackend] = None,
     ):
-        """Initialize the LLM client.
+        """Initialize the service.
 
         Args:
             categories: List of category labels for email classification.
             max_content_length: Maximum length of email content before truncation.
-            llm_client: Optional OpenAI client instance (openai service only —
-                the ollama service calls its native /api/chat and never builds
-                one). If not provided, creates one at init (or at first use,
-                if lazy).
             model: Optional model name. If not provided, uses the per-service
                 default — label always passes config.transform.model.
-            service: Which backend to call: "openai" or "ollama" (case-insensitive).
-                Authoritative — comes from transform.llm_service in the config.
+            service: Which backend to build when none is passed: "ollama"
+                (case-insensitive), the only one.
             gpt_oss_reasoning: Reasoning-effort level ("low"/"medium"/"high") rendered
                 into the default gpt-oss system prompt; unused with a custom
                 system_prompt. Mirrors transform.gpt_oss_reasoning.
-            lazy_init: If True, delay LLM client initialization until first use.
             system_prompt: Optional custom system prompt with template support.
             user_prompt: Optional custom user prompt with template support.
             temperature: Sampling temperature.
-            timeout: Request timeout (seconds) for the constructed client — a hung
+            timeout: Request timeout (seconds) for the ollama backend built here — a hung
                 call fails fast instead of parking the run forever. Mirrors the
                 transform.timeout default; label always passes the config value.
             llm_log_file, error_log_file: Where to append the interaction and
@@ -109,15 +94,22 @@ class LLMService:
             backend: A backend to send the requests to. When given, service
                 and model are ignored and come from the backend.
         """
-        service = backend.name if backend is not None else service.lower()
-        if backend is None and service not in _SUPPORTED_SERVICES:
-            raise ValueError(
-                f"Unknown LLM service {service!r}: expected one of {sorted(_SUPPORTED_SERVICES)}"
+        if backend is None:
+            service = service.lower()
+            if service not in _SUPPORTED_SERVICES:
+                raise ValueError(
+                    f"Unknown LLM service {service!r}: expected one of {sorted(_SUPPORTED_SERVICES)}"
+                )
+            backend = OllamaBackend(
+                model=model or _DEFAULT_MODELS[service],
+                temperature=temperature,
+                timeout=timeout,
             )
-        self.service = service
+        self.backend: LLMBackend = backend
+        self.service = backend.name
+        self.model = backend.model
         self.categories = categories
         self.max_content_length = max_content_length
-        self._lazy_init = lazy_init
         self.system_prompt = system_prompt
         self.user_prompt = user_prompt
         self.temperature = temperature
@@ -125,40 +117,6 @@ class LLMService:
         self.gpt_oss_reasoning = gpt_oss_reasoning
         self.llm_log_file = llm_log_file
         self.error_log_file = error_log_file
-        if backend is None and service == "ollama":
-            backend = OllamaBackend(
-                model=model or _DEFAULT_MODELS[service],
-                temperature=temperature,
-                timeout=timeout,
-            )
-        self.backend = backend
-        self.model = backend.model if backend is not None else model or _DEFAULT_MODELS[service]
-        # The direct openai service keeps an SDK client; backends hold their
-        # own transport.
-        self.llm_client: Optional[OpenAI] = llm_client if service == "openai" else None
-        if service == "openai" and self.llm_client is None and not lazy_init:
-            self.llm_client = self._get_llm_client()
-
-    def _ensure_llm_client(self):
-        """Ensure the OpenAI client is initialized (lazy path, openai service only)."""
-        if self.service == "openai" and self.llm_client is None and self._lazy_init:
-            self.llm_client = self._get_llm_client()
-
-    def _get_llm_client(self) -> OpenAI:
-        """Construct the OpenAI SDK client (openai service only).
-
-        Carries self.timeout: a client without a request timeout parks its
-        thread in select() forever when the call never returns (observed: a
-        scheduled run hung for 27 days on one such call). Other services go
-        through a backend, which holds its own transport.
-        """
-        if self.service != "openai":
-            raise RuntimeError(
-                f"_get_llm_client is openai-only; the {self.service!r} service "
-                "uses its backend's own transport"
-            )
-        logging.info(f"Using OpenAI with model {self.model}")
-        return OpenAI(api_key=OPENAI_API_KEY, timeout=self.timeout)
 
     def _render_template(self, template: str, variables: Dict[str, str]) -> str:
         """Render a template string with provided variables.
@@ -187,8 +145,6 @@ class LLMService:
         Returns tuple of (category, explanation)
         Raises LLMCategorizationError if the LLM service fails.
         """
-        self._ensure_llm_client()
-
         # Extract subject for debugging (email_content format: "Subject: ...\nFrom: ...\n\n...")
         subject = "Unknown"
         if email_content.startswith("Subject: "):
@@ -265,25 +221,13 @@ class LLMService:
         start_time = time.time()
 
         logging.debug(f"Calling {self.service} API with model {self.model}")
-        if self.backend is not None:
-            content = self.backend.complete(messages, self.categories)
-        else:
-            assert self.llm_client is not None, "LLM client must be initialized"
-            response = self.llm_client.chat.completions.create(  # type: ignore[call-overload]
-                model=self.model,
-                messages=messages,
-                temperature=self.temperature,
-                max_tokens=_MAX_TOKENS,
-                response_format={"type": "json_object"},
-            )
-            content = response.choices[0].message.content
-
+        content = self.backend.complete(messages, self.categories)
         end_time = time.time()
 
         # Log the interaction
         self._log_interaction(start_time, end_time, content, email_content)
 
-        return content  # type: ignore[no-any-return]
+        return content
 
     def _parse_response(self, response_text: str, subject: str = "Unknown") -> Tuple[str, str]:
         """Parse and validate the LLM response.
@@ -321,7 +265,9 @@ class LLMService:
             f"Unknown category {category!r}: not among configured categories {self.categories}"
         )
 
-    def _log_interaction(self, start_time: float, end_time: float, response: str, email_content: str):
+    def _log_interaction(
+        self, start_time: float, end_time: float, response: str, email_content: str
+    ) -> None:
         """Log the LLM interaction for debugging."""
         log_entry = {
             "request_timestamp": start_time,
@@ -337,7 +283,7 @@ class LLMService:
         with open(self.llm_log_file, "a") as f:
             f.write(json.dumps(log_entry, indent=2) + "\n")
 
-    def _log_error(self, email_content: str, error: str):
+    def _log_error(self, email_content: str, error: str) -> None:
         """Log categorization errors for debugging."""
         error_entry = {
             "timestamp": datetime.now().isoformat(),

@@ -10,9 +10,8 @@ Before you begin, you'll need:
 2. **Gmail mail in a local Maildir**: [lieer](https://github.com/gauteh/lieer)
    syncs Gmail into the Maildir, and [notmuch](https://notmuchmail.org/)
    indexes it (see Mail setup below)
-3. **LLM provider** - choose one:
-   - OpenAI API key (requires paid account)
-   - Ollama installed locally (free, runs on your machine)
+3. **LLM**: Ollama installed locally (free, runs on your machine). An
+   OpenRouter API key is optional, for `label --backend openrouter` only
 
 ## Installation
 

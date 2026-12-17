@@ -50,7 +50,3 @@ def get_default_log_dir() -> Path:
         - Fallback: ./logs/
     """
     return get_default_data_dir() / "logs"
-
-
-# The direct openai service's key (llm_service), read from the environment.
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")

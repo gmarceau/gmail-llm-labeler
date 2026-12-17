@@ -8,31 +8,17 @@ tests/test_backend_contract.py.
 
 import json
 from pathlib import Path
-from typing import List, Sequence
+from typing import List
 
 import pytest
 
-from email_labeler.llm_backend import ChatMessage, LLMBackend
+from email_labeler.llm_backend import LLMBackend
 from email_labeler.llm_service import LLMCategorizationError, LLMService
 from email_labeler.ollama_backend import OllamaBackend
 from email_labeler.openrouter_backend import OPENROUTER_BASE_URL, OpenRouterBackend
+from tests.helpers.stub_backend import StubBackend
 
 CATEGORIES = ["main", "newsletter", "transaction"]
-
-
-class StubBackend:
-    """Records each call and answers with a fixed text."""
-
-    name = "stub"
-
-    def __init__(self, answer: str, model: str = "stub-model") -> None:
-        self.answer = answer
-        self.model = model
-        self.calls: List[tuple[List[ChatMessage], List[str]]] = []
-
-    def complete(self, messages: Sequence[ChatMessage], categories: Sequence[str]) -> str:
-        self.calls.append((list(messages), list(categories)))
-        return self.answer
 
 
 def _service(backend: LLMBackend, tmp_path: Path, **kwargs: object) -> LLMService:
