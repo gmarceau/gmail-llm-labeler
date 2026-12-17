@@ -59,14 +59,16 @@ def category_reply(category: str) -> FakeReply:
 
 
 class FakeLLMServer:
-    def __init__(self) -> None:
+    def __init__(self, port: int = 0) -> None:
+        """port 0 takes a free port; a fixed port lets a test start the server
+        where a client already expects it (the ollama ensure-running test)."""
         self.requests: List[Dict[str, Any]] = []  # {"path": str, "json": Any}, chat routes only
         self.health_checks = 0
         self.unscripted = 0
         self._answers: List[Answer] = []
         self._answer_by: Optional[Callable[[Any], Answer]] = None
         self._lock = threading.Lock()
-        self._server = ThreadingHTTPServer(("127.0.0.1", 0), self._make_handler())
+        self._server = ThreadingHTTPServer(("127.0.0.1", port), self._make_handler())
         self._server.daemon_threads = True
         self._thread = threading.Thread(
             target=self._server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True

@@ -12,6 +12,7 @@ vars:
     email_labeler/notmuch_mail.py
     email_labeler/classify.py
     tests/helpers
+    tests/test_backend_contract.py
     tests/test_classify.py
     tests/test_label_abort.py
     tests/test_label_apply.py
