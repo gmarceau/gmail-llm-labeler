@@ -180,6 +180,11 @@ Examples:
     label_parser.add_argument("--dry-run", action="store_true",
                               help="Print the tag lines; write no tag")
     label_parser.add_argument("--limit", type=int, help="Classify at most this many messages")
+    label_parser.add_argument(
+        "--backend", choices=label_module.BACKENDS, default="ollama",
+        help="The LLM to ask (default ollama). openrouter is a paid remote service: "
+        "it runs only when this flag names it, never from the config",
+    )
     label_parser.add_argument("-v", "--verbose", action="count", default=0,
                               help="Increase verbosity (-v for INFO, -vv for DEBUG)")
 
@@ -393,7 +398,8 @@ def label(args):
     loaded = load_label_file(args.config)
     # The LLM logs go to this config's paths:, not the CONFIG_FILE env var's.
     failures = label_module.run(
-        loaded.pipeline, args.limit, sys.stdout, dry_run=args.dry_run, paths=loaded.paths
+        loaded.pipeline, args.limit, sys.stdout, dry_run=args.dry_run, paths=loaded.paths,
+        backend=args.backend,
     )
     if failures:
         _log.error(f"label: {failures} message(s) could not be classified")

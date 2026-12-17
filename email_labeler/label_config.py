@@ -6,7 +6,7 @@ under the same key names:
 
     paths:     llm_log_file, error_log_file
     extract:   lieer_maildir (required), notmuch_query
-    transform: llm_service (ollama), model (required), categories (required),
+    transform: llm_service (ollama only; see ON_DEMAND_ERROR), model (required), categories (required),
                temperature, gpt_oss_reasoning, max_content_length, timeout,
                max_consecutive_failures, system_prompt, user_prompt,
                sender_rules, personal_domains, sender_rules_file,
@@ -228,8 +228,18 @@ class LabelOpenRouter(_Strict):
     key_file: str = "~/.config/eca/openrouter.key"
 
 
+# openrouter is paid and remote, so only a person picks it, on the command
+# line ('label --backend openrouter'); a config file that names it fails.
+ON_DEMAND_BACKENDS = ("openrouter",)
+ON_DEMAND_ERROR = "remote backends run only on demand: pass --backend openrouter"
+
+
 class LabelTransform(_Strict):
-    """How to classify. Field names and meanings as the old TransformConfig."""
+    """How to classify. Field names and meanings as the old TransformConfig.
+
+    llm_service is always ollama. openrouter (the `openrouter:` block says how
+    to call it) is chosen only by 'label --backend openrouter'.
+    """
 
     llm_service: Literal["ollama"] = "ollama"
     model: str
@@ -248,6 +258,17 @@ class LabelTransform(_Strict):
     llm_body_head_lines: int = 20
     escalation: LabelEscalation = LabelEscalation()
     openrouter: LabelOpenRouter = LabelOpenRouter()
+
+    @model_validator(mode="before")
+    @classmethod
+    def _check_on_demand(cls, data: Any) -> Any:
+        """A config naming openrouter as its backend (under llm_service, or a
+        `backend:` key) gets the on-demand error, not a bare type error."""
+        if isinstance(data, dict) and any(
+            data.get(key) in ON_DEMAND_BACKENDS for key in ("llm_service", "backend")
+        ):
+            raise ValueError(ON_DEMAND_ERROR)
+        return data
 
 
 class LabelLoad(_Strict):

@@ -24,6 +24,7 @@ vars:
     tests/test_label_idempotence.py
     tests/test_llm_backend.py
     tests/test_notmuch_mail.py
+    tests/test_on_demand_backend.py
     tests/test_tag_lines.py
 
 tasks:

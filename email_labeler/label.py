@@ -29,6 +29,7 @@ from typing import List, Mapping, Optional, Protocol, Sequence, TextIO, Tuple
 
 from plumbum import local
 
+from . import openrouter_backend
 from .classify import classify_email
 from .config import ConfigError, get_default_log_dir
 from .errors import CLIError
@@ -43,6 +44,10 @@ logger = logging.getLogger(__name__)
 class TooManyFailures(CLIError):
     """The run stopped after too many classifications failed in a row."""
 
+
+# The backends 'label --backend' takes. ollama is the default and the only one
+# a config file or the scheduled run uses; openrouter runs only on demand.
+BACKENDS = ("ollama", "openrouter")
 
 KNOWN_ACTIONS = {"apply_label", "archive", "mark_as_read", "star", "apply_category_tab"}
 
@@ -107,12 +112,31 @@ def _log_path(value: Optional[str], default_name: str) -> str:
     return str(path)
 
 
-def make_llm(config: LabelConfig, paths: Optional[LabelPaths] = None) -> LLMService:
+def make_llm(
+    config: LabelConfig, paths: Optional[LabelPaths] = None, backend: str = "ollama"
+) -> LLMService:
     """The LLM service for the config. paths (the same file's paths: block)
     says where its logs go, a log it leaves unset going to the default log
     directory. Without paths, the logs go to llm_service's import-time
-    defaults."""
+    defaults.
+
+    backend is the --backend flag: ollama (transform.model), or openrouter
+    (transform.openrouter's model and key file). Only the flag picks
+    openrouter; the config cannot (label_config.ON_DEMAND_ERROR).
+    """
+    if backend not in BACKENDS:
+        raise ValueError(f"unknown backend {backend!r}: expected one of {list(BACKENDS)}")
     t = config.transform
+    remote = None
+    if backend == "openrouter":
+        remote = openrouter_backend.OpenRouterBackend(
+            model=t.openrouter.model,
+            key_file=t.openrouter.key_file,
+            temperature=t.temperature,
+            timeout=t.timeout,
+            # Looked up at call time, so the tests can point it at the fake server.
+            base_url=openrouter_backend.OPENROUTER_BASE_URL,
+        )
     return LLMService(
         categories=list(t.categories),
         max_content_length=t.max_content_length,
@@ -127,6 +151,7 @@ def make_llm(config: LabelConfig, paths: Optional[LabelPaths] = None) -> LLMServ
         error_log_file=(
             _log_path(paths.error_log_file, "categorization_errors.log") if paths else None
         ),
+        backend=remote,
     )
 
 
@@ -137,6 +162,7 @@ def run(
     dry_run: bool,
     llm: Optional[LLMService] = None,
     paths: Optional[LabelPaths] = None,
+    backend: str = "ollama",
 ) -> int:
     """Classify the mail the query selects, apply its tag lines and print them.
 
@@ -145,11 +171,13 @@ def run(
     stops the run: the message being written keeps no category tag, so the
     next run picks it up again. max_consecutive_failures failures in a row
     stop it too (TooManyFailures), keeping what was written so far.
+
+    backend (the --backend flag) picks the LLM when llm is not given (make_llm).
     """
     query = exclude_done(config.extract.notmuch_query, config.transform.categories)
     records = search(query, limit, config.extract.lieer_maildir)
     logger.info(f"label{' --dry-run' if dry_run else ''}: {len(records)} message(s) selected")
-    llm_categorize = (llm or make_llm(config, paths)).categorize_email
+    llm_categorize = (llm or make_llm(config, paths, backend)).categorize_email
     max_streak = config.transform.max_consecutive_failures
     failures = 0
     streak = 0
