@@ -87,9 +87,10 @@ table from actions to tags.
 
 The actions are `apply_label`, `archive`, `mark_as_read`, `star` and
 `apply_category_tab`. The tabs are `primary`, `updates`, `forums`,
-`promotions` and `social`. Any other name is refused. So is a category in
-`category_actions`, in `category_tab_map` or as the value of a sender rule
-that is not in `transform.categories`.
+`promotions` and `social`. A tab is exclusive in Gmail, so `apply_category_tab`
+adds the tab's tag and removes the tags of the other four tabs. Any other name
+is refused. So is a category in `category_actions`, in `category_tab_map` or as
+the value of a sender rule that is not in `transform.categories`.
 
 `paths`: where the LLM service writes its two logs.
 

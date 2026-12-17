@@ -3,7 +3,7 @@
 Pure: no I/O. For each message, `render` gives two lines:
 
     # <category> <source> <subject>
-    +<category> [+<label>...] [+<tab tag>] [+flagged] [-inbox] [-unread] -- id:<message id>
+    +<category> [+<label>...] [+<tab tag>] [+flagged] [-<other tab tags>...] [-inbox] [-unread] -- id:<message id>
 
 notmuch ignores the comment line; it is there for people reading --dry-run
 output. Actions map to tags as lieer syncs them back to Gmail (see
@@ -13,7 +13,8 @@ docs/notmuch-refactor-plan.md, section 3.1):
     archive            -inbox
     mark_as_read       -unread
     star               +flagged
-    apply_category_tab +<tab tag>, from TAB_TAGS (Gmail's primary tab is lieer's `personal`)
+    apply_category_tab +<tab tag>, from TAB_TAGS (Gmail's primary tab is lieer's `personal`),
+                       and -<tag> for each of the four other tabs
 
 Escaping follows notmuch-tag(1), "TAG FILE FORMAT": a tag is hex-encoded
 (%NN per UTF-8 byte) for anything outside a plain ASCII set; the query is
@@ -122,7 +123,11 @@ def _tag_changes(decision: TagDecision) -> List[str]:
         added.append(TAB_TAGS[decision.tab])
     if decision.star:
         added.append("flagged")
-    removed = []
+    removed: List[str] = []
+    if decision.tab is not None:
+        # Gmail's tabs are exclusive: setting one drops the others. Say so here, so
+        # lieer does not find a local/remote conflict on the old tab tag.
+        removed.extend(t for t in TAB_TAGS.values() if t != TAB_TAGS[decision.tab])
     if decision.archive:
         removed.append("inbox")
     if decision.mark_as_read:

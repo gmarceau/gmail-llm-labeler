@@ -36,19 +36,19 @@ On the test database, with the test LLM, both commands print:
 
 ```
 # main llm Package left at my door
-+main +personal -- id:bad-filename@corpus.test
++main +personal -updates -forums -promotions -social -- id:bad-filename@corpus.test
 # main llm Notes from today
-+main +personal -- id:two-files@corpus.test
++main +personal -updates -forums -promotions -social -- id:two-files@corpus.test
 # transaction llm Your receipt for order #12345
-+transaction +updates -- id:transaction@corpus.test
++transaction +updates -personal -forums -promotions -social -- id:transaction@corpus.test
 # marketing llm 48-hour sale: 30% off everything
-+marketing +updates -- id:tab-routed@corpus.test
++marketing +updates -personal -forums -promotions -social -- id:tab-routed@corpus.test
 # newsletter rule New post: notes on gardening
-+newsletter +forums -- id:sender-rule@corpus.test
++newsletter +forums -personal -updates -promotions -social -- id:sender-rule@corpus.test
 # cold-outreach escalated Head of Engineering opportunity at a Series A startup
 +cold-outreach -inbox -- id:cold-outreach@corpus.test
 # main llm Dinner Saturday?
-+main +personal -- id:personal@corpus.test
++main +personal -updates -forums -promotions -social -- id:personal@corpus.test
 ```
 
 The first command changes nothing. After the second, the tags are in notmuch:
@@ -129,7 +129,7 @@ action is one tag change:
 | `archive` | `-inbox` | out of the inbox |
 | `mark_as_read` | `-unread` | read |
 | `star` | `+flagged` | starred |
-| `apply_category_tab` | `+<tab tag>` | shown in that inbox tab |
+| `apply_category_tab` | `+<tab tag>` and `-<tag>` for the four other tabs | shown in that inbox tab only |
 
 The category tag is always added, even for a category whose actions do not
 list `apply_label`. It is the mark that the message is done (see below).
@@ -147,6 +147,12 @@ inbox tabs for a category. Each tab is a tag:
 
 A category with `apply_category_tab` but no entry in `category_tab_map` gets
 no tab tag.
+
+A message sits in one tab only, so the line that adds one tab tag also removes
+the four others. For `updates` it is `+updates -personal -forums -promotions
+-social`. Gmail would drop the old tab by itself; the line says so, so that
+lieer does not find the old tab tag in conflict. Removing a tag the message
+does not have is harmless.
 
 Cold outreach is the one category the example archives. Its actions are
 `apply_label` and `archive`, so the message gets `+cold-outreach -inbox`: it
@@ -211,7 +217,7 @@ message, the one a sender rule decides, and stops at the fifth failure:
 
 ```
 # newsletter rule New post: notes on gardening
-+newsletter +forums -- id:sender-rule@corpus.test
++newsletter +forums -personal -updates -promotions -social -- id:sender-rule@corpus.test
 ```
 
 The exit code is what a calling script should check:
@@ -315,9 +321,9 @@ venv/bin/gmail-llm label --config examples/label.yaml --dry-run --backend openro
 
 ```
 # main llm Package left at my door
-+main +personal -- id:bad-filename@corpus.test
++main +personal -updates -forums -promotions -social -- id:bad-filename@corpus.test
 # main llm Notes from today
-+main +personal -- id:two-files@corpus.test
++main +personal -updates -forums -promotions -social -- id:two-files@corpus.test
 ```
 
 Drop `--dry-run` to write the tags. The rest of the run is the same as with

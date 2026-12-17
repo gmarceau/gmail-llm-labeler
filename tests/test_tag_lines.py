@@ -56,17 +56,32 @@ def test_star_adds_flagged() -> None:
 
 
 @pytest.mark.parametrize(
-    "tab, tag",
+    "tab, line",
     [
-        ("primary", "personal"),
-        ("updates", "updates"),
-        ("forums", "forums"),
-        ("promotions", "promotions"),
-        ("social", "social"),
+        ("primary", "+main +personal -updates -forums -promotions -social -- id:m@x.test"),
+        ("updates", "+main +updates -personal -forums -promotions -social -- id:m@x.test"),
+        ("forums", "+main +forums -personal -updates -promotions -social -- id:m@x.test"),
+        ("promotions", "+main +promotions -personal -updates -forums -social -- id:m@x.test"),
+        ("social", "+main +social -personal -updates -forums -promotions -- id:m@x.test"),
     ],
 )
-def test_tab_adds_the_lieer_tab_tag(tab: str, tag: str) -> None:
-    assert render_tag_line(_decision(tab=tab)) == f"+main +{tag} -- id:m@x.test"
+def test_tab_adds_its_tag_and_removes_the_other_four(tab: str, line: str) -> None:
+    # Gmail's tabs are exclusive: it drops the old tab when a new one is set. Say so
+    # in the line, so lieer does not see a local/remote conflict on the old tab tag.
+    assert render_tag_line(_decision(tab=tab)) == line
+
+
+@pytest.mark.parametrize("tab", sorted(TAB_TAGS))
+def test_tab_removes_exactly_the_other_tab_tags(tab: str) -> None:
+    changes = render_tag_line(_decision(tab=tab)).split(" -- ")[0].split()
+    removed = {c[1:] for c in changes if c.startswith("-")}
+    assert removed == set(TAB_TAGS.values()) - {TAB_TAGS[tab]}
+    assert f"+{TAB_TAGS[tab]}" in changes
+
+
+def test_no_tab_leaves_the_tab_tags_alone() -> None:
+    line = render_tag_line(_decision(archive=True, star=True))
+    assert not any(f" -{tag} " in line for tag in TAB_TAGS.values())
 
 
 def test_tab_table_is_the_lieer_one() -> None:
@@ -95,7 +110,10 @@ def test_every_action_together_in_a_fixed_order() -> None:
             mark_as_read=True,
         )
     )
-    assert line == "+newsletter +extra +forums +flagged -inbox -unread -- id:m@x.test"
+    assert line == (
+        "+newsletter +extra +forums +flagged"
+        " -personal -updates -promotions -social -inbox -unread -- id:m@x.test"
+    )
 
 
 def test_extra_labels_are_added_once_and_the_category_comes_first() -> None:
@@ -204,7 +222,7 @@ def test_comment_line_keeps_odd_characters_since_notmuch_ignores_it() -> None:
 EXPECTED_GOLDEN_LINES = {
     "bad_filename": [
         "# main llm Package left at my door",
-        "+main +personal -- id:bad-filename@corpus.test",
+        "+main +personal -updates -forums -promotions -social -- id:bad-filename@corpus.test",
     ],
     "cold_outreach": [
         "# cold-outreach escalated Head of Engineering opportunity at a Series A startup",
@@ -212,23 +230,23 @@ EXPECTED_GOLDEN_LINES = {
     ],
     "personal": [
         "# main llm Dinner Saturday?",
-        "+main +personal -- id:personal@corpus.test",
+        "+main +personal -updates -forums -promotions -social -- id:personal@corpus.test",
     ],
     "sender_rule": [
         "# newsletter rule New post: notes on gardening",
-        "+newsletter +forums -- id:sender-rule@corpus.test",
+        "+newsletter +forums -personal -updates -promotions -social -- id:sender-rule@corpus.test",
     ],
     "tab_routed": [
         "# marketing llm 48-hour sale: 30% off everything",
-        "+marketing +updates -- id:tab-routed@corpus.test",
+        "+marketing +updates -personal -forums -promotions -social -- id:tab-routed@corpus.test",
     ],
     "transaction": [
         "# transaction llm Your receipt for order #12345",
-        "+transaction +updates -- id:transaction@corpus.test",
+        "+transaction +updates -personal -forums -promotions -social -- id:transaction@corpus.test",
     ],
     "two_files": [
         "# main llm Notes from today",
-        "+main +personal -- id:two-files@corpus.test",
+        "+main +personal -updates -forums -promotions -social -- id:two-files@corpus.test",
     ],
 }
 
