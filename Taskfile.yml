@@ -2,9 +2,9 @@ version: "3"
 
 vars:
   # What 'check' lints and type-checks: the package and its tests, except
-  # the files later cutover steps delete or rewrite (SQLite: database.py;
-  # Gmail API: email_processor.py, gmail_utils.py; direct OpenAI:
-  # llm_service.py; and their tests). Each step adds back what it keeps.
+  # the files later cutover steps delete or rewrite (Gmail API:
+  # email_processor.py, gmail_utils.py; direct OpenAI: llm_service.py; and
+  # their tests). Each step adds back what it keeps.
   LABEL_PATH: >-
     email_labeler/__init__.py
     email_labeler/classify.py

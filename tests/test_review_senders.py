@@ -2,7 +2,7 @@
 
 The CLI main() runs on a throwaway notmuch database (tests/helpers/corpus.py)
 built from each test's own messages, or from the shared CORPUS for the golden
-output. Nothing here reads the real mail or the old SQLite file.
+output. Nothing here reads the real mail.
 
 To regenerate the golden output after a deliberate change:
     UPDATE_GOLDEN=1 venv/bin/python -m pytest --no-cov tests/test_review_senders.py
@@ -144,7 +144,7 @@ def entry(output: List[Entry], rule: str) -> Entry:
 pytestmark = pytest.mark.notmuch
 
 
-# ------------------------------------------- ported from the SQLite version
+# ------------------------------------------- grouping, exclusion, signals
 
 
 class TestReviewSenders:
@@ -254,7 +254,7 @@ class TestReviewSenders:
         assert review(monkeypatch, capsys, config)[0]["samples"][0]["has_unsubscribe"] is False
 
 
-# ------------------------------------------------------ new on notmuch
+# ------------------------------------------------------- which mail it reads
 
 
 class TestWhichMail:

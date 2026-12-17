@@ -1,12 +1,9 @@
 """Keep the test suite out of the live data dir (~/.local/share/gmail-llm-labeler).
 
-The default paths (EmailDatabase's DATABASE_FILE, the LLM logs 'label'
-writes when its config sets no paths:) are under the live data dir
-(email_labeler.config.get_default_data_dir). One such fallback (the old
-golden test's extract stage) wrote synthetic rows into the live database on
-every run. install() adds a Python audit hook that
-refuses, for the whole pytest process, any open() / os.open() and any
-sqlite3.connect() of a path under a protected root, raising
+The default paths (the LLM logs 'label' writes when its config sets no paths:)
+are under the live data dir (email_labeler.config.get_default_data_dir).
+install() adds a Python audit hook that refuses, for the whole pytest
+process, any open() / os.open() of a path under a protected root, raising
 LiveDataAccessError. Code under test may catch and log that error, so each
 refusal is also appended to `violations`; tests/conftest.py fails the test that
 caused one.
@@ -44,9 +41,7 @@ def _as_path(target: Any) -> Optional[str]:
         path = os.fsdecode(target)
     except TypeError:
         return None
-    if path.startswith("file:"):  # sqlite URI form
-        path = path[len("file:") :].split("?", 1)[0]
-    if not path or path == ":memory:":
+    if not path:
         return None
     return os.path.realpath(path)
 
@@ -56,7 +51,7 @@ def _is_protected(path: str) -> bool:
 
 
 def _hook(event: str, args: Tuple[Any, ...]) -> None:
-    if event not in ("open", "sqlite3.connect") or not args:
+    if event != "open" or not args:
         return
     path = _as_path(args[0])
     if path is not None and _is_protected(path):

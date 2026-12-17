@@ -1,14 +1,11 @@
 """Shared pytest fixtures for email labeler tests."""
 
-import sqlite3
-import tempfile
 from pathlib import Path
-from typing import Iterator, List, Tuple
-from unittest.mock import MagicMock, Mock, patch
+from typing import Iterator, List
+from unittest.mock import MagicMock, patch
 
 import pytest
 
-from email_labeler.database import EmailDatabase
 from email_labeler.llm_service import LLMService
 from tests.helpers import DUMMY_KEY, live_data_guard, network_guard
 from tests.helpers.corpus import NotmuchCorpus, build_notmuch_corpus, notmuch_binary
@@ -28,26 +25,6 @@ def no_live_data_access() -> Iterator[None]:
     caught = list(live_data_guard.violations)
     live_data_guard.violations.clear()
     assert not caught, "test touched the live data dir:\n" + "\n".join(caught)
-
-
-@pytest.fixture
-def temp_database() -> Iterator[Tuple[sqlite3.Connection, str]]:
-    """Create a temporary SQLite database for testing."""
-    with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as tmp:
-        conn = sqlite3.connect(tmp.name)
-        yield conn, tmp.name
-        conn.close()
-
-
-@pytest.fixture
-def mock_sqlite_connection() -> Tuple[MagicMock, MagicMock]:
-    """Create a mock SQLite connection."""
-    mock_conn = MagicMock(spec=sqlite3.Connection)
-    mock_cursor = MagicMock(spec=sqlite3.Cursor)
-    mock_conn.cursor.return_value = mock_cursor
-    mock_cursor.fetchone.return_value = None
-    mock_cursor.fetchall.return_value = []
-    return mock_conn, mock_cursor
 
 
 @pytest.fixture
@@ -115,13 +92,6 @@ def mock_openai_client() -> MagicMock:
 
 
 @pytest.fixture
-def email_database(mock_sqlite_connection: Tuple[MagicMock, MagicMock]) -> EmailDatabase:
-    """Create an EmailDatabase instance with mocked connection."""
-    mock_conn, mock_cursor = mock_sqlite_connection
-    return EmailDatabase(conn=mock_conn)
-
-
-@pytest.fixture
 def real_llm_service(mock_openai_client: MagicMock) -> LLMService:
     """Create a real LLMService instance with mocked client."""
 
@@ -153,16 +123,6 @@ def isolate_llm_logs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     namespace, so it is patched there. Autouse, no opt-out.
     """
     monkeypatch.setattr("email_labeler.label.get_default_log_dir", lambda: tmp_path / "default-logs")
-
-
-@pytest.fixture
-def mock_datetime() -> Iterator[MagicMock]:
-    """Mock datetime for consistent testing."""
-    with patch("email_labeler.database.datetime") as mock_dt:
-        mock_now = Mock()
-        mock_now.isoformat.return_value = "2024-01-01T12:00:00"
-        mock_dt.now.return_value = mock_now
-        yield mock_dt
 
 
 # ---------------------------------------------------------------------------

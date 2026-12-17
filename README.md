@@ -135,7 +135,7 @@ Run the test suite:
 pytest
 
 # Run specific test file
-pytest tests/test_database.py
+pytest tests/test_label_config.py
 
 # Run with verbose output
 pytest -v
