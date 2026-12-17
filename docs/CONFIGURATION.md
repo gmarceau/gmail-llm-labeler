@@ -1,27 +1,104 @@
 # Configuration Guide
 
-## The notmuch tool: settings for `label --dry-run`
+## The notmuch tool: the config of `label`
 
 This part covers the new tool, which reads mail through notmuch. The legacy
 parts below it (from "Quick Start" on) are removed at the cutover (bead
 gmail-llm-labeler-9fs.2).
 
-`label --dry-run` takes its settings from the file given with `--config`.
-Two settings under `pipeline.extract` say which mail it reads.
-`examples/label_dry_run.yaml` is a small working file; USAGE_GUIDE.md
-describes the command.
+`label` takes all its settings from the one file given with `--config`.
+`examples/label.yaml` is a small working file; USAGE_GUIDE.md describes the
+command.
+
+The file is checked in full before any mail is read. A key that is not listed
+here, a value of the wrong type or a missing required value stops the command
+with exit code 1. Check a file without running anything:
+
+```bash
+venv/bin/python -m email_labeler.pipeline.cli validate-config examples/label.yaml
+```
+
+It prints `✓ Configuration file is valid: examples/label.yaml` and a short
+summary, and exits with code 0. For a wrong file it prints the error and
+exits with code 1.
+
+### The smallest file
+
+Three values are required. Everything else has a default.
 
 ```yaml
 pipeline:
   extract:
     lieer_maildir: me.gmail/mail
-    notmuch_query: "tag:inbox and not tag:main"
+  transform:
+    model: "qwen2.5:7b"
+    categories: ["newsletter", "main"]
 ```
+
+### Every key
+
+The file has two top-level blocks: `pipeline` (required) and `paths`
+(optional). `pipeline` has three blocks: `extract`, `transform` and `load`.
+
+`pipeline.extract`: which mail to classify.
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `lieer_maildir` | required | lieer's Maildir, relative to notmuch's mail root. Only mail under it is read. |
+| `notmuch_query` | the inbox query below | Which mail to classify, as a notmuch query. |
+
+`pipeline.transform`: how to classify.
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `llm_service` | `ollama` | The LLM backend. `ollama` is the only value. |
+| `model` | required | The ollama model name, for example `qwen2.5:7b`. |
+| `categories` | required | The category names, at least one. The LLM picks one of them, and its name is the tag. |
+| `temperature` | `0.0` | The LLM sampling temperature. |
+| `timeout` | `30` | Seconds to wait for one LLM answer. |
+| `max_consecutive_failures` | `5` | Stop the run after this many LLM failures in a row. At least 1. |
+| `max_content_length` | `4000` | Longest message text sent to the LLM, in characters. Longer text is cut. |
+| `sender_rules` | none | Sender address or domain -> category. A match sets the category with no LLM call. An address wins over its domain. |
+| `personal_domains` | none | Freemail domains such as `gmail.com`. Mail from them is never escalated. |
+| `sender_rules_file` | none | A second yaml file holding `sender_rules` and `personal_domains`. The path is relative to the config file. When set, its content replaces both keys. |
+| `llm_body_mode` | `none` | How much of the body the LLM sees: `none` (headers only), `head` or `full`. |
+| `llm_body_head_lines` | `20` | Body lines shown when `llm_body_mode` is `head`. |
+| `escalation.enabled` | `true` | Ask the LLM a second time, with the top of the body, when it answers `main` for a company sender that has no rule. Only when `llm_body_mode` is `none`. |
+| `escalation.body_head_lines` | `10` | Body lines shown in that second call. |
+| `system_prompt` | built in | Your own system prompt. `{categories}` is replaced by the category list. |
+| `user_prompt` | built in | Your own user prompt. `{email_content}` is replaced by the message text. |
+| `gpt_oss_reasoning` | `medium` | `low`, `medium` or `high`. Used only by the built-in prompt for gpt-oss models. |
+
+`pipeline.load`: what each category does to a message. USAGE_GUIDE.md has the
+table from actions to tags.
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `category_actions` | none | Category -> list of actions, for the categories that differ from the default. |
+| `default_actions` | `[apply_label]` | The actions of every other category. |
+| `category_tab_map` | none | Category -> Gmail inbox tab, used by the action `apply_category_tab`. |
+
+The actions are `apply_label`, `archive`, `mark_as_read`, `star` and
+`apply_category_tab`. The tabs are `primary`, `updates`, `forums`,
+`promotions` and `social`. Any other name is refused. So is a category in
+`category_actions`, in `category_tab_map` or as the value of a sender rule
+that is not in `transform.categories`.
+
+`paths`: where the LLM service writes its two logs.
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `llm_log_file` | `~/.local/share/gmail-llm-labeler/logs/llm_interactions.json` | Each LLM answer. |
+| `error_log_file` | `~/.local/share/gmail-llm-labeler/logs/categorization_errors.log` | Each LLM failure. |
+
+The env vars `LLM_LOG_FILE` and `ERROR_LOG_FILE` win over the file. The env
+var `OLLAMA_BASE_URL` says where ollama is (default
+`http://localhost:11434/v1`).
 
 ### `extract.lieer_maildir`
 
 lieer's Maildir: the directory where lieer keeps the Gmail mail. Required;
-there is no default. Only mail under this directory is read.
+there is no default. Only mail under this directory is read or tagged.
 
 Write it relative to notmuch's mail root. This prints the root:
 
@@ -38,8 +115,12 @@ double quote or one of `* ? [ ]` is refused when the config is loaded.
 ### `extract.notmuch_query`
 
 Which mail to classify, as a notmuch query (see `notmuch-search-terms(7)`).
-The tool puts `path:"<lieer_maildir>/**"` in front of it, so the query can
-never reach mail outside lieer's Maildir.
+The tool changes the query in two ways before it runs it:
+
+- It puts `path:"<lieer_maildir>/**"` in front, so the query can never reach
+  mail outside lieer's Maildir.
+- It leaves out mail that has a tag named like one of `transform.categories`.
+  Such mail is done. You do not need to exclude it yourself.
 
 The default is:
 
@@ -47,28 +128,39 @@ The default is:
 tag:inbox and not tag:CHAOC and not tag:paton-family and not tag:main and not tag:marketing and not tag:newsletter and not tag:transaction and not tag:cold-outreach
 ```
 
-In words: mail in the inbox, minus two kinds of mail.
+In words: mail in the inbox, minus two labels that are kept out of triage
+(`CHAOC` and `paton-family`). The five `not tag:` terms at the end name the
+category tags of the production config. They are no longer needed, since done
+mail is left out anyway, and they do no harm.
 
-- `CHAOC` and `paton-family`: two labels that are kept out of triage.
-- `main`, `marketing`, `newsletter`, `transaction`, `cold-outreach`: the
-  five category tags. A message that has one is already classified.
+If you do not have those two labels, `tag:inbox` is enough. Use `"*"` for all
+mail in lieer's Maildir. An empty query is an error.
 
-The default names the categories of the production config. If your
-`transform.categories` are different, write your own query that leaves out
-your category tags.
+### Removed keys
 
-Use `"*"` for all mail in lieer's Maildir. An empty query is an error.
+The legacy pipeline's config had keys that `label` does not use. A file that
+still has one is refused. The error names each such key in the file, with
+what to do instead (USAGE_GUIDE.md shows an example). Delete the key.
 
-### Other settings the command uses
+| Removed key | Instead |
+|-------------|---------|
+| `paths.database_file` | Nothing. `label` keeps no database: a message is done when it has a category tag. |
+| `paths.test_output_file`, `paths.test_summary_file` | Nothing. The test mode is gone. |
+| `paths.pipeline_log_dir` | Nothing. `label` logs to standard error; the caller keeps the log. |
+| `pipeline.dry_run` | The `--dry-run` flag. |
+| `pipeline.continue_on_error`, `pipeline.transform.skip_on_error` | Nothing. `label` always skips a message it cannot classify, and stops after `transform.max_consecutive_failures` failures in a row. |
+| `pipeline.max_retries` | Nothing. `label` does not retry; the next run picks the message up again. |
+| `pipeline.sync` | Nothing. `label` keeps no database. |
+| `pipeline.monitoring` | Nothing. Metrics are gone; use `-v` for more log output. |
+| `pipeline.extract.source` | Nothing. `label` reads mail only through notmuch. |
+| `pipeline.extract.gmail_query` | `pipeline.extract.notmuch_query`. |
+| `pipeline.extract.batch_size` | Nothing. `label` reads the whole query result. |
+| `pipeline.extract.max_results` | The `--limit` flag. |
+| `pipeline.load.apply_labels` | Nothing. The category tag is always written: it marks a message done. |
+| `pipeline.load.create_missing_labels` | Nothing. notmuch tags need no creating. |
 
-- `transform`: the LLM service and model, the categories, the sender rules
-  and the escalation settings. They mean the same as in the legacy pipeline.
-- `load.category_actions`, `load.default_actions` and
-  `load.category_tab_map`: the actions per category. The command prints them
-  as tag changes; the table is in USAGE_GUIDE.md.
-
-The other settings (`sync`, `monitoring`, `paths`, and the rest of `extract`)
-are not used by this command.
+The legacy command `run` still reads the legacy file, with these keys, until
+the cutover.
 
 ---
 

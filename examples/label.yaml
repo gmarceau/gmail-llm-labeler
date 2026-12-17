@@ -1,23 +1,28 @@
-# A small config for 'label --dry-run' (the notmuch tool).
+# A small config for 'label' (the notmuch tool).
 #
-#   venv/bin/python -m email_labeler.pipeline.cli label --config examples/label_dry_run.yaml --dry-run
+#   venv/bin/python -m email_labeler.pipeline.cli label --config examples/label.yaml --dry-run
+#   venv/bin/python -m email_labeler.pipeline.cli label --config examples/label.yaml
 #
 # The command reads mail through notmuch, asks the LLM for a category, and
-# prints the tag changes. It writes nothing. See USAGE_GUIDE.md.
+# writes the tags with notmuch. With --dry-run it only prints them.
+# See USAGE_GUIDE.md for the command and docs/CONFIGURATION.md for every key.
 pipeline:
   extract:
     # lieer's Maildir, relative to notmuch's database.path
     # (see: notmuch config get database.path). Required. Only mail under this
     # directory is read.
     lieer_maildir: me.gmail/mail
-    # Which mail to classify, as a notmuch query. This line is the default, so
-    # it can be left out: the inbox, minus mail that already has a category tag.
-    notmuch_query: "tag:inbox and not tag:CHAOC and not tag:paton-family and not tag:main and not tag:marketing and not tag:newsletter and not tag:transaction and not tag:cold-outreach"
+    # Which mail to classify, as a notmuch query. The default is the inbox
+    # minus two labels kept out of triage. Mail that already has a category
+    # tag is always left out, whatever this query says.
+    notmuch_query: "tag:inbox"
 
   transform:
     llm_service: "ollama"
     model: "qwen2.5:7b"
     timeout: 45
+    # Stop the run after this many LLM failures in a row. 5 is the default.
+    max_consecutive_failures: 5
     categories:
       - "transaction"
       - "newsletter"
@@ -31,7 +36,7 @@ pipeline:
       - gmail.com
 
   load:
-    # Category -> Gmail inbox tab. The tab is printed as a tag
+    # Category -> Gmail inbox tab. The tab is written as a tag
     # (primary is the tag 'personal').
     category_tab_map:
       transaction: updates

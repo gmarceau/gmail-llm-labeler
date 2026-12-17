@@ -20,7 +20,7 @@ from email_labeler.config import ConfigError
 from email_labeler.label_config import LabelConfig
 from email_labeler.pipeline import cli
 
-EXAMPLE = Path(__file__).parent.parent / "examples" / "label_dry_run.yaml"
+EXAMPLE = Path(__file__).parent.parent / "examples" / "label.yaml"
 
 
 def minimal():

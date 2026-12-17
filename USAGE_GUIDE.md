@@ -1,29 +1,35 @@
 # Gmail LLM Labeler - Usage Guide
 
-## The notmuch tool: `label --dry-run`
+## The notmuch tool: `label`
 
 This part covers the new tool, which reads mail through notmuch. The legacy
 parts below it (from "Overview" on) are removed at the cutover (bead
 gmail-llm-labeler-9fs.2).
 
-`label --dry-run` shows what the labeler would do to your mail. It finds the
-mail to classify with notmuch, picks a category for each message, and prints
-the tag changes. It writes nothing.
+`label` classifies your mail and writes the result as notmuch tags. It finds
+the mail to classify with notmuch, picks a category for each message, and
+changes the message's tags with `notmuch tag --batch`. It does not talk to
+Gmail: lieer (`gmi`) syncs the tags to Gmail labels.
+
+With `--dry-run` it prints the same tag changes and writes nothing.
 
 ### Run it
 
 Run from the repo root. You need `notmuch` on your PATH, a notmuch database
 that holds lieer's Maildir, and ollama with the model named in the config.
 
+Look first, then write:
+
 ```bash
-venv/bin/python -m email_labeler.pipeline.cli label --config examples/label_dry_run.yaml --dry-run
+venv/bin/python -m email_labeler.pipeline.cli label --config examples/label.yaml --dry-run
+venv/bin/python -m email_labeler.pipeline.cli label --config examples/label.yaml
 ```
 
-`examples/label_dry_run.yaml` is a small config for this command. Before you
-use it on your own mail, set `extract.lieer_maildir` in it (see
+`examples/label.yaml` is a small config for this command. Before you use it
+on your own mail, set `extract.lieer_maildir` in it (see
 [docs/CONFIGURATION.md](docs/CONFIGURATION.md)).
 
-On the test database, with the test LLM, the command prints:
+On the test database, with the test LLM, both commands print:
 
 ```
 # main llm Package left at my door
@@ -42,15 +48,32 @@ On the test database, with the test LLM, the command prints:
 +main +personal -- id:personal@corpus.test
 ```
 
-The test database is 9 made-up messages (`tests/helpers/corpus.py`), and the
-test LLM is a fake ollama server. This test builds both and checks the same
-output:
+The first command changes nothing. After the second, the tags are in notmuch:
 
 ```bash
-venv/bin/python -m pytest --no-cov tests/test_label_dry_run.py
+notmuch search 'path:"me.gmail/mail/**"'
 ```
 
-Today: 9 passed.
+```
+thread:0000000000000008  November 09 [1/1] Carol Neighbor; Package left at my door (inbox main personal unread)
+thread:0000000000000007  November 08 [1/1(2)] Bob Colleague; Notes from today (inbox main personal unread)
+thread:0000000000000006  November 07 [1/1] Orders; Your receipt for order #12345 (inbox transaction updates)
+thread:0000000000000005  November 06 [1/1] Shop Deals; 48-hour sale: 30% off everything (inbox marketing unread updates)
+thread:0000000000000004  November 05 [1/1] Some Writer; New post: notes on gardening (forums inbox newsletter unread)
+thread:0000000000000003  November 04 [1/1] Weekly Digest; This week in review (inbox newsletter)
+thread:0000000000000002  November 03 [1/1] Jordan Recruiter; Head of Engineering opportunity at a Series A startup (cold-outreach unread)
+thread:0000000000000001  November 02 [1/1] Alice Friend; Dinner Saturday? (inbox main personal unread)
+```
+
+The test database is 9 made-up messages (`tests/helpers/corpus.py`), and the
+test LLM is a fake ollama server. These tests build both and check the
+command, with and without `--dry-run`:
+
+```bash
+venv/bin/python -m pytest --no-cov tests/test_label_dry_run.py tests/test_label_apply.py tests/test_label_idempotence.py tests/test_label_abort.py
+```
+
+Today: 28 passed.
 
 ### What it reads
 
@@ -61,10 +84,10 @@ Today: 9 passed.
 
 It reads only mail under lieer's Maildir, a directory inside the notmuch
 database such as `me.gmail/mail`. You name it with `extract.lieer_maildir`.
-Mail in any other Maildir of the same database is never read or classified.
-The test database has 9 messages: 8 under lieer's Maildir and 1 in a second
-Maildir. The run above classifies 7 of the 8, because the default query skips
-the one that already has a category tag.
+Mail in any other Maildir of the same database is never read, classified or
+tagged. The test database has 9 messages: 8 under lieer's Maildir and 1 in a
+second Maildir. The run above classifies 7 of the 8, because one already has
+a category tag.
 
 ### What it prints
 
@@ -82,79 +105,236 @@ from:
 - `llm`: one LLM call.
 - `escalated`: a second LLM call that also saw the top of the body.
 
-The second line is a line of `notmuch tag --batch` input: the tags to add
-(`+`) and remove (`-`), then the message. The changes come from the `load`
-settings of the config:
+The second line is the line of `notmuch tag --batch` input that was written
+for the message: the tags to add (`+`) and remove (`-`), then the message.
 
-| Action in the config | Tag change |
-|----------------------|------------|
-| `apply_label` | `+<category>` |
-| `archive` | `-inbox` |
-| `mark_as_read` | `-unread` |
-| `star` | `+flagged` |
-| `apply_category_tab` | `+<tab tag>`, from `category_tab_map` (the `primary` tab is the tag `personal`) |
+Each message is written first and printed after. So the output lists only
+what was really written, and a run that stops halfway keeps the messages it
+finished. With `--dry-run` the lines are what would be written.
 
-The category tag is always added, even for a category with no `apply_label`
-action.
+### The tags it writes
 
-### It writes nothing
+The `load` settings of the config give each category a list of actions. Each
+action is one tag change:
 
-The command changes no tag, no file and no Gmail label. It only prints.
-Without `--dry-run` it refuses to run, logs
-`label writes tags only in a later slice; run it with --dry-run` and exits
-with code 2.
+| Action in the config | Tag change | In Gmail, after lieer syncs |
+|----------------------|------------|------------------------------|
+| `apply_label` | `+<category>` | the label named like the category |
+| `archive` | `-inbox` | out of the inbox |
+| `mark_as_read` | `-unread` | read |
+| `star` | `+flagged` | starred |
+| `apply_category_tab` | `+<tab tag>` | shown in that inbox tab |
 
-The LLM service still appends to its own log files, as it does in the legacy
-pipeline: each LLM answer to `paths.llm_log_file` and each failure to
+The category tag is always added, even for a category whose actions do not
+list `apply_label`. It is the mark that the message is done (see below).
+
+The tab comes from `load.category_tab_map`, which names one of Gmail's five
+inbox tabs for a category. Each tab is a tag:
+
+| Tab in the config | Tag |
+|-------------------|-----|
+| `primary` | `personal` |
+| `updates` | `updates` |
+| `forums` | `forums` |
+| `promotions` | `promotions` |
+| `social` | `social` |
+
+A category with `apply_category_tab` but no entry in `category_tab_map` gets
+no tab tag.
+
+Cold outreach is the one category the example archives. Its actions are
+`apply_label` and `archive`, so the message gets `+cold-outreach -inbox`: it
+leaves the inbox with no one looking at it. It stays unread and keeps its
+label, so you can review the lot with `notmuch search tag:cold-outreach`.
+
+### A second run does nothing
+
+A message is done when it has a category tag: a tag named like one of
+`transform.categories`. `label` leaves such mail out of its search, whatever
+`extract.notmuch_query` says. It keeps no database and no state file; the
+tags in notmuch are the only record.
+
+So you can run it as often as you like. Run the command again on the test
+database:
+
+```bash
+venv/bin/python -m email_labeler.pipeline.cli label --config examples/label.yaml
+```
+
+It prints nothing, asks the LLM nothing and exits with code 0. With `-v` it
+logs `label: 0 message(s) selected`.
+
+The example config's query is just `tag:inbox`. The "Weekly Digest" message
+above is in the inbox and already had the tag `newsletter`, so even the first
+run skipped it.
+
+To classify a message again, remove its category tag:
+
+```bash
+notmuch tag -main -- id:personal@corpus.test
+```
+
+The next run picks it up. On the test database it prints the two lines for
+"Dinner Saturday?" and nothing else.
+
+A message that could not be classified, or was not reached, has no category
+tag. The next run picks it up too.
+
+### When the LLM is down
+
+One failed message is skipped: the command logs `cannot classify ...`, goes
+on with the others, and exits with code 1 at the end.
+
+Five failures in a row stop the run. The command logs
+
+```
+label: stopped after 5 consecutive failures (transform.max_consecutive_failures); the remaining message(s) are left for the next run
+```
+
+and exits with code 1. The number is `transform.max_consecutive_failures`
+(default 5, at least 1).
+
+- Messages written before the stop keep their tags.
+- The others have no category tag, so the next run classifies them.
+- Only an LLM answer ends a run of failures. A message matched by a sender
+  rule is still tagged, but it does not ask the LLM, so it does not reset the
+  count.
+
+On the test database with an LLM that always fails, the run prints one
+message, the one a sender rule decides, and stops at the fifth failure:
+
+```
+# newsletter rule New post: notes on gardening
++newsletter +forums -- id:sender-rule@corpus.test
+```
+
+The exit code is what a calling script should check. Code 0 means every
+selected message was tagged. Code 1 means at least one was not, or the run
+stopped; the cause is in the log on standard error. A cycle script that runs
+`label` and then `gmi push` can still push after code 1, since the tags that
+were written are good, but it should report the failure.
+
+### Config errors
+
+The whole config is checked before any mail is read. A wrong file stops the
+command with exit code 1 and writes no tag. `validate-config` runs the same
+check alone:
+
+```bash
+venv/bin/python -m email_labeler.pipeline.cli validate-config examples/label.yaml
+```
+
+```
+✓ Configuration file is valid: examples/label.yaml
+
+Configuration summary:
+  lieer Maildir: me.gmail/mail
+  LLM: ollama (model: qwen2.5:7b)
+  Categories: transaction, newsletter, marketing, cold-outreach, main
+  Sender rules: 1
+```
+
+It exits with code 0 for a valid file and 1 for a wrong one.
+
+The config has the same shape as the legacy pipeline's file, but `label`
+dropped some of its keys. A file that still has one is refused, and the error
+names every such key and what to use instead. For example, this file:
+
+```yaml
+pipeline:
+  dry_run: false
+  extract:
+    lieer_maildir: me.gmail/mail
+    gmail_query: "is:unread"
+    max_results: 100
+  transform:
+    model: "qwen2.5:7b"
+    categories: ["newsletter", "main"]
+  load:
+    apply_labels: true
+```
+
+gives:
+
+```
+✗ Configuration file is invalid: Config file 'old.yaml' has key(s) that were removed; delete them:
+  pipeline.dry_run (use the --dry-run flag)
+  pipeline.extract.gmail_query (use pipeline.extract.notmuch_query)
+  pipeline.extract.max_results (use the --limit flag)
+  pipeline.load.apply_labels (the category tag is always written: it marks a message done)
+```
+
+Delete the four keys and the file is valid. The full list of removed keys is
+in [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
+
+Other mistakes are refused the same way: a key that does not exist (a typo),
+a missing `lieer_maildir`, `model` or `categories`, an action or a tab that
+does not exist, and actions, tabs or sender rules for a category that is not
+in `transform.categories`.
+
+### What else it writes
+
+Apart from the tags, only the LLM service's two log files, as in the legacy
+pipeline: each LLM answer goes to `paths.llm_log_file` and each failure to
 `paths.error_log_file`, both from the file given with `--config`. Without a
 `paths:` block they go to `~/.local/share/gmail-llm-labeler/logs/`. The env
-vars `LLM_LOG_FILE` and `ERROR_LOG_FILE` win over the file.
+vars `LLM_LOG_FILE` and `ERROR_LOG_FILE` win over the file. `--dry-run`
+writes these logs too.
+
+It changes no message file and no Gmail label.
 
 ### Options
 
 - `--config FILE` (or `-c`): the config file. Required.
-- `--dry-run`: print the tag lines and write nothing. Required for now.
+- `--dry-run`: print the tag lines and write no tag.
 - `--limit N`: classify at most N messages, the newest N.
 - `-v`: also log progress. Logs go to standard error, so the tag lines on
   standard output stay clean.
 
 ```bash
-venv/bin/python -m email_labeler.pipeline.cli label --config examples/label_dry_run.yaml --dry-run --limit 2
+venv/bin/python -m email_labeler.pipeline.cli label --config examples/label.yaml --dry-run --limit 2
 ```
 
-On the test database this prints the first two messages of the output above
-(four lines).
+On the untouched test database this prints the first two messages of the
+output above (four lines).
 
 ### How it finds mail
 
 The module `email_labeler/notmuch_mail.py` does the reading. It runs one
 `notmuch search` for the query in `extract.notmuch_query`, with
-`path:"<lieer_maildir>/**"` put in front. That path term is what keeps every
-other Maildir out. The search returns messages newest first, and `--limit`
-counts messages. For each message it then asks notmuch for the message's
-files. A message can have two files, for example a second copy in another
-Maildir; it reads the first one by name inside lieer's Maildir and ignores
-the rest. The file name itself does not matter: a file that is not named the
-way lieer names files is read like any other, and the message is known by its
-notmuch message id. If notmuch is missing or fails, if a file cannot be read,
-or if a message has no file under lieer's Maildir, the command logs the cause,
-prints no tag line and exits with code 1.
+`path:"<lieer_maildir>/**"` put in front and the done mail left out. That
+path term is what keeps every other Maildir out. The search returns messages
+newest first, and `--limit` counts messages. For each message it then asks
+notmuch for the message's files. A message can have two files, for example a
+second copy in another Maildir; it reads the first one by name inside lieer's
+Maildir and ignores the rest. The file name itself does not matter: a file
+that is not named the way lieer names files is read like any other, and the
+message is known by its notmuch message id. If notmuch is missing or fails,
+if a file cannot be read, or if a message has no file under lieer's Maildir,
+the command logs the cause, writes no tag and exits with code 1.
 
 ### When something goes wrong
 
-- **Nothing is printed, exit code 0.** The search matched no mail. Check that
-  `extract.lieer_maildir` is right: a wrong directory matches nothing and is
-  not an error. This counts the mail notmuch sees under it:
+- **Nothing is printed, exit code 0.** The search matched no mail, or all of
+  it is done. Check that `extract.lieer_maildir` is right: a wrong directory
+  matches nothing and is not an error. This counts the mail notmuch sees
+  under it:
 
   ```bash
   notmuch count 'path:"me.gmail/mail/**"'
   ```
 
   On the test database it prints `8`.
-- **`extract.lieer_maildir is not set`**, exit code 1: add it to the config.
+- **`Config file ... has key(s) that were removed`** or **`Invalid config`**,
+  exit code 1: see "Config errors" above.
 - **`notmuch not found on PATH`**, exit code 1.
 - **`cannot classify ...`**: the LLM failed on that message. The message is
-  skipped, the others are still printed, and the exit code is 1.
+  skipped, the others are still tagged, and the exit code is 1.
+- **`stopped after 5 consecutive failures`**, exit code 1: see "When the LLM
+  is down" above. Start ollama and run the command again.
+- **`notmuch tag` fails**: the run stops at once with exit code 1 and asks
+  the LLM nothing more. The message being written keeps no category tag, so
+  the next run picks it up.
 
 ---
 
