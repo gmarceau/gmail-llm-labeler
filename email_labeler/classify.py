@@ -20,7 +20,7 @@ from typing import Callable, Dict, Mapping, Protocol, Sequence, Tuple
 
 from bs4 import BeautifulSoup
 
-from .gmail_utils import (
+from .headers import (
     compute_sender_signals,
     extract_address,
     extract_domain,

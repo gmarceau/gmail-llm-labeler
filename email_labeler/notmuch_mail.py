@@ -18,7 +18,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Dict, Iterable, List, Optional
 
 from .errors import CLIError
-from .gmail_utils import CLASSIFICATION_HEADER_NAMES
+from .headers import CLASSIFICATION_HEADER_NAMES
 
 Record = Dict[str, Any]
 
@@ -50,10 +50,10 @@ def check_lieer_maildir(value: str) -> str:
 def search(query: str, limit: Optional[int], lieer_maildir: str) -> List[Record]:
     """Messages matching query inside lieer's Maildir, newest first.
 
-    Each record has the keys the pipeline used with Gmail: id (the notmuch
-    message id), subject, from, to, date (the raw Date header), body (HTML
-    preferred over plain text, as before), headers (the classification
-    headers, lowercase names), has_unsubscribe; plus path, the file read.
+    Each record has the keys: id (the notmuch message id), subject, from, to,
+    date (the raw Date header), body (HTML preferred over plain text), headers
+    (the classification headers, lowercase names), has_unsubscribe; plus path,
+    the file read.
 
     limit counts messages; None means no limit. When a message has several
     files, the first by name inside lieer's Maildir is read.
@@ -139,7 +139,7 @@ def _body(msg: EmailMessage) -> str:
     try:
         return str(part.get_content())
     except (LookupError, UnicodeError):
-        # Unknown or wrong charset: keep what decodes, as the Gmail path did.
+        # Unknown or wrong charset: keep what decodes.
         payload = part.get_payload(decode=True)
         return payload.decode("utf-8", errors="ignore") if isinstance(payload, bytes) else ""
 

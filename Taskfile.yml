@@ -2,15 +2,15 @@ version: "3"
 
 vars:
   # What 'check' lints and type-checks: the package and its tests, except
-  # the files later cutover steps delete or rewrite (Gmail API:
-  # email_processor.py, gmail_utils.py; direct OpenAI: llm_service.py; and
-  # their tests). Each step adds back what it keeps.
+  # the files a later cutover step rewrites (direct OpenAI: llm_service.py
+  # and its tests). That step adds them back.
   LABEL_PATH: >-
     email_labeler/__init__.py
     email_labeler/classify.py
     email_labeler/cli.py
     email_labeler/config.py
     email_labeler/errors.py
+    email_labeler/headers.py
     email_labeler/label.py
     email_labeler/label_config.py
     email_labeler/llm_backend.py
@@ -27,6 +27,7 @@ vars:
     tests/test_default_config.py
     tests/test_golden_record.py
     tests/test_harness.py
+    tests/test_headers.py
     tests/test_label_abort.py
     tests/test_label_apply.py
     tests/test_label_config.py
@@ -35,6 +36,7 @@ vars:
     tests/test_live_data_guard.py
     tests/test_llm_backend.py
     tests/test_llm_log.py
+    tests/test_no_gmail_api.py
     tests/test_notmuch_mail.py
     tests/test_on_demand_backend.py
     tests/test_review_senders.py

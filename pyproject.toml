@@ -23,10 +23,6 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
 ]
 dependencies = [
-    "google-api-python-client>=2.0.0",
-    "google-auth>=2.0.0",
-    "google-auth-oauthlib>=0.4.0",
-    "google-auth-httplib2>=0.1.0",
     "openai>=1.0.0",
     "httpx>=0.24.0",
     "plumbum>=1.8.0",
@@ -176,9 +172,6 @@ exclude = ["gmail_llm/"]
 
 [[tool.mypy.overrides]]
 module = [
-    "google.*",
-    "googleapiclient.*",
-    "google_auth_oauthlib.*",
     "ollama.*",
     "plumbum.*",
 ]

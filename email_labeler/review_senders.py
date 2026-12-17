@@ -20,7 +20,7 @@ import pydash
 import yaml
 
 from .errors import CLIError
-from .gmail_utils import extract_address, extract_domain
+from .headers import extract_address, extract_domain
 from .label_config import LabelConfig
 from .notmuch_mail import Record, search
 

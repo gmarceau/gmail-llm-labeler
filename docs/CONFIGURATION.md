@@ -238,6 +238,5 @@ variable is read, except through `${VAR}` in the file. Paths default to
 `~/.local/share/gmail-llm-labeler/` (`%LOCALAPPDATA%/gmail-llm-labeler/` on
 Windows).
 
-- Never commit `sender_rules.yaml`, `credentials.json` or `token.json`;
-  `.gitignore` excludes them.
+- Never commit `sender_rules.yaml`; `.gitignore` excludes it.
 - The LLM logs hold message text: keep them private.

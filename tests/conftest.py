@@ -28,53 +28,6 @@ def no_live_data_access() -> Iterator[None]:
 
 
 @pytest.fixture
-def mock_gmail_client() -> MagicMock:
-    """Create a mock Gmail API client."""
-    mock_client = MagicMock()
-
-    # Mock the users().messages() chain
-    mock_messages = MagicMock()
-    mock_client.users.return_value.messages.return_value = mock_messages
-
-    # Mock list response
-    mock_messages.list.return_value.execute.return_value = {
-        "messages": [
-            {"id": "msg1", "threadId": "thread1"},
-            {"id": "msg2", "threadId": "thread2"},
-        ]
-    }
-
-    # Mock get response
-    mock_messages.get.return_value.execute.return_value = {
-        "id": "msg1",
-        "payload": {
-            "headers": [
-                {"name": "Subject", "value": "Test Subject"},
-                {"name": "From", "value": "test@example.com"},
-                {"name": "Date", "value": "Mon, 01 Jan 2024 12:00:00 +0000"},
-            ],
-            "body": {"data": "VGVzdCBjb250ZW50"},  # base64 encoded "Test content"
-        },
-    }
-
-    # Mock modify response
-    mock_messages.modify.return_value.execute.return_value = {}
-
-    # Mock labels
-    mock_labels = MagicMock()
-    mock_client.users.return_value.labels.return_value = mock_labels
-    mock_labels.list.return_value.execute.return_value = {
-        "labels": [
-            {"id": "Label_1", "name": "Work", "type": "user"},
-            {"id": "Label_2", "name": "Personal", "type": "user"},
-        ]
-    }
-    mock_labels.create.return_value.execute.return_value = {"id": "Label_3", "name": "NewLabel"}
-
-    return mock_client
-
-
-@pytest.fixture
 def mock_openai_client() -> MagicMock:
     """Create a mock OpenAI client."""
     mock_client = MagicMock()
