@@ -4,7 +4,7 @@ import logging
 import os
 import shutil
 import time
-from typing import Optional, Sequence
+from typing import Sequence
 
 import httpx
 from plumbum import local
@@ -59,7 +59,7 @@ def _resolve_ollama_binary() -> str:
     )
 
 
-def _server_url(base_url: Optional[str] = None) -> str:
+def _server_url(base_url: str | None = None) -> str:
     """The native API root for base_url (default OLLAMA_BASE_URL, read at call
     time so tests can point it elsewhere): the URL minus its /v1."""
     return (base_url or OLLAMA_BASE_URL).replace("/v1", "")
@@ -94,7 +94,7 @@ class OllamaBackend:
     name = "ollama"
 
     def __init__(
-        self, model: str, temperature: float, timeout: int, base_url: Optional[str] = None
+        self, model: str, temperature: float, timeout: int, base_url: str | None = None
     ) -> None:
         """base_url: transform.ollama_base_url; None means OLLAMA_BASE_URL."""
         self.model = model

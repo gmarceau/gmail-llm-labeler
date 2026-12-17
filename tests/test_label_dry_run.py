@@ -7,7 +7,7 @@ record of the old pipeline's decisions (tests/golden/decisions.json, see
 tests/helpers/golden.py), and write no tag.
 
 To regenerate the golden dry-run file after a deliberate change:
-    UPDATE_GOLDEN=1 venv/bin/python -m pytest --no-cov tests/test_label_dry_run.py
+    UPDATE_GOLDEN=1 venv/bin/python -m pytest tests/test_label_dry_run.py
 """
 
 import json

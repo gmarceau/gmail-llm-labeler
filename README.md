@@ -33,11 +33,7 @@ pip install -e ".[dev]"
 ### For Production
 
 ```bash
-# Install package
 pip install .
-
-# Or with optional Ollama support
-pip install ".[ollama]"
 ```
 
 ## Mail setup
@@ -85,20 +81,11 @@ The Taskfile wraps these: `task run`, `task dry-run`, `task review-senders`,
 Run the test suite:
 
 ```bash
-# Run all tests with coverage
+# Run all tests
 pytest
 
 # Run specific test file
 pytest tests/test_label_config.py
-
-# Run with verbose output
-pytest -v
-
-# Run only unit tests
-pytest -m unit
-
-# Run only integration tests
-pytest -m integration
 ```
 
 ## Project Structure

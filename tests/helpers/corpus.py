@@ -24,11 +24,11 @@ import os
 import shutil
 import subprocess
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from email.message import EmailMessage
 from email.utils import format_datetime
 from pathlib import Path
-from typing import Dict, List, Mapping, Optional, Set, Tuple
+from typing import Dict, List, Mapping, Set, Tuple
 
 LIEER_ACCOUNT = "test.gmail"
 OTHER_MAILDIR = "linkedin"
@@ -37,7 +37,7 @@ ME = "Test User <me@example.test>"
 _NOTMUCH_CANDIDATES = ("/opt/homebrew/bin/notmuch", "/usr/local/bin/notmuch", "/usr/bin/notmuch")
 
 
-def notmuch_binary() -> Optional[str]:
+def notmuch_binary() -> str | None:
     """Path to notmuch, or None. Looks past a PATH that omits Homebrew."""
     found = shutil.which("notmuch")
     if found:
@@ -52,12 +52,12 @@ def notmuch_binary() -> Optional[str]:
 class CorpusMessage:
     role: str
     message_id: str  # without angle brackets, as notmuch prints it
-    gmail_id: Optional[str]  # None when the file name carries no gmail id
+    gmail_id: str | None  # None when the file name carries no gmail id
     sender: str
     subject: str
     body: str
     date: datetime
-    llm_category: Optional[str]
+    llm_category: str | None
     extra_headers: Tuple[Tuple[str, str], ...] = ()
     # (maildir, file name) pairs; maildir is "lieer" or "other"
     files: Tuple[Tuple[str, str], ...] = ()
@@ -66,7 +66,7 @@ class CorpusMessage:
 
 
 def _d(day: int, hour: int = 9) -> datetime:
-    return datetime(2026, 11, day, hour, 0, tzinfo=timezone.utc)
+    return datetime(2026, 11, day, hour, 0, tzinfo=UTC)
 
 
 _BULK = (
@@ -221,7 +221,7 @@ class NotmuchCorpus:
             env.pop(var, None)
         return env
 
-    def run(self, *args: str, input: Optional[str] = None) -> str:
+    def run(self, *args: str, input: str | None = None) -> str:
         """Run notmuch against this database; return stdout, raise on failure."""
         result = subprocess.run(
             [self.binary, *args],

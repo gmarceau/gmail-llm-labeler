@@ -18,7 +18,7 @@ tasks:
     cmds:
       - venv/bin/python -m ruff check {{.LABEL_PATH}}
       - venv/bin/python -m mypy --strict --follow-imports=silent {{.LABEL_PATH}}
-      - venv/bin/python -m pytest --no-cov
+      - venv/bin/python -m pytest
 
   dry-run:
     desc: Print the tag lines 'label' would write for 50 messages; write nothing

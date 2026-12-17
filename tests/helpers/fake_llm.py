@@ -29,7 +29,7 @@ import threading
 import time
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Callable, Dict, List, Optional, Type, Union
+from typing import Any, Callable, Dict, List, Type
 
 OLLAMA_CHAT = "/api/chat"
 OPENAI_CHAT = "/v1/chat/completions"
@@ -49,7 +49,7 @@ class FakeReply:
     delay: float = 0.0
 
 
-Answer = Union[str, FakeReply]
+Answer = str | FakeReply
 
 
 def category_reply(category: str) -> FakeReply:
@@ -66,7 +66,7 @@ class FakeLLMServer:
         self.health_checks = 0
         self.unscripted = 0
         self._answers: List[Answer] = []
-        self._answer_by: Optional[Callable[[Any], Answer]] = None
+        self._answer_by: Callable[[Any], Answer] | None = None
         self._lock = threading.Lock()
         self._server = ThreadingHTTPServer(("127.0.0.1", port), self._make_handler())
         self._server.daemon_threads = True
@@ -113,7 +113,7 @@ class FakeLLMServer:
 
     # ------------------------------------------------------------ serving
 
-    def _next_answer(self, path: str, body: Any, headers: Dict[str, str]) -> Optional[FakeReply]:
+    def _next_answer(self, path: str, body: Any, headers: Dict[str, str]) -> FakeReply | None:
         with self._lock:
             # Header names lowercased, so tests need not know the client's casing.
             self.requests.append({"path": path, "json": body, "headers": headers})

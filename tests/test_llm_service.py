@@ -8,7 +8,7 @@ request the ollama backend builds.
 
 import json
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Tuple
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -55,10 +55,10 @@ def reply(category: str = "Work", explanation: str = "Test") -> str:
 
 
 def service_with(
-    answer: Union[str, Exception],
+    answer: str | Exception,
     *,
     model: str = "stub-model",
-    categories: Optional[List[str]] = None,
+    categories: List[str] | None = None,
     max_content_length: int = TEST_MAX_CONTENT_LENGTH,
     **kwargs: Any,
 ) -> Tuple[LLMService, StubBackend]:

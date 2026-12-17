@@ -34,7 +34,7 @@ import socket
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List
 
 import pytest
 
@@ -222,7 +222,7 @@ def test_http_error_raises(
 def _texts_of(exc: BaseException) -> List[str]:
     """str and repr of an exception and of everything it chains to."""
     texts = []
-    seen: Optional[BaseException] = exc
+    seen: BaseException | None = exc
     while seen is not None:
         texts += [str(seen), repr(seen)]
         seen = seen.__cause__ or seen.__context__
@@ -283,7 +283,7 @@ class _FakeOllamaBinary:
     def __init__(self, port: int) -> None:
         self.port = port
         self.spawned: List[Dict[str, Any]] = []
-        self.server: Optional[FakeLLMServer] = None
+        self.server: FakeLLMServer | None = None
 
     def __getitem__(self, binary: str) -> "_FakeOllamaBinary":
         self.spawned.append({"binary": binary})
@@ -392,7 +392,7 @@ class TestOllamaWire:
         [(100, 2048), (6000, 4096), (20000, 8192), (40000, None)],
     )
     def test_num_ctx_snaps_to_the_ladder(
-        self, fake_llm: FakeLLMServer, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, body_chars: int, num_ctx: Optional[int]
+        self, fake_llm: FakeLLMServer, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, body_chars: int, num_ctx: int | None
     ) -> None:
         """None: beyond the ladder, served unquantized rather than clipped."""
         monkeypatch.setattr(ollama_backend_module, "OLLAMA_BASE_URL", fake_llm.ollama_base_url)
@@ -450,7 +450,7 @@ class TestOpenRouterWire:
     def service(
         self, fake_llm: FakeLLMServer, monkeypatch: pytest.MonkeyPatch, dummy_key_file: Path, tmp_path: Path
     ) -> Callable[..., LLMService]:
-        def make(model: str = "fake-model", timeout: int = 5, key_file: Optional[Path] = None) -> LLMService:
+        def make(model: str = "fake-model", timeout: int = 5, key_file: Path | None = None) -> LLMService:
             return _make_openrouter(
                 fake_llm, monkeypatch, key_file or dummy_key_file, tmp_path, model, timeout
             )

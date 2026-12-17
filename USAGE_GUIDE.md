@@ -73,7 +73,7 @@ test LLM is a fake ollama server. These tests build both and check the
 command, with and without `--dry-run`:
 
 ```bash
-venv/bin/python -m pytest --no-cov tests/test_label_dry_run.py tests/test_label_apply.py tests/test_label_idempotence.py tests/test_label_abort.py
+venv/bin/python -m pytest tests/test_label_dry_run.py tests/test_label_apply.py tests/test_label_idempotence.py tests/test_label_abort.py
 ```
 
 Today: 31 passed.
@@ -571,7 +571,7 @@ a rule for.
 These tests build the test database and check the command:
 
 ```bash
-venv/bin/python -m pytest --no-cov tests/test_review_senders.py
+venv/bin/python -m pytest tests/test_review_senders.py
 ```
 
 Today: 27 passed.

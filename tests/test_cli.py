@@ -75,7 +75,7 @@ def restore_logging() -> Iterator[None]:
     levels = [logging.getLogger(n).level for n in names]
     handlers: List[logging.Handler] = list(logging.getLogger().handlers)
     yield
-    for name, level in zip(names, levels):
+    for name, level in zip(names, levels, strict=True):
         logging.getLogger(name).setLevel(level)
     logging.getLogger().handlers[:] = handlers
 

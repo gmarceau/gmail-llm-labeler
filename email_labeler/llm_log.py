@@ -28,7 +28,7 @@ import sys
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 from .label import ERROR_LOG_NAME, LLM_LOG_NAME, log_path
 from .label_config import load_label_file
@@ -248,7 +248,7 @@ def cmd_show(args: argparse.Namespace) -> int:
 def _log_file(args: argparse.Namespace, errors: bool) -> str:
     """The log to read: --errors-log / --log when given, else the label
     config's paths: (read only then, so a named log needs no config)."""
-    named: Optional[str] = args.errors_log if errors else args.log
+    named: str | None = args.errors_log if errors else args.log
     if named is not None:
         return named
     paths = load_label_file(args.config).paths
@@ -326,7 +326,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: Optional[List[str]] = None) -> int:
+def main(argv: List[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command is None:  # bare invocation: dump everything
         args.command = "dump"

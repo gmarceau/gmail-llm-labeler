@@ -4,7 +4,7 @@ import json
 import logging
 import time
 from datetime import datetime
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Tuple
 
 from .llm_backend import ChatMessage, LLMBackend
 from .ollama_backend import OllamaBackend
@@ -59,16 +59,16 @@ class LLMService:
         self,
         categories: List[str],
         max_content_length: int = 4000,
-        model: Optional[str] = None,
+        model: str | None = None,
         service: str = "ollama",
         gpt_oss_reasoning: str = "medium",
-        system_prompt: Optional[str] = None,
-        user_prompt: Optional[str] = None,
+        system_prompt: str | None = None,
+        user_prompt: str | None = None,
         temperature: float = 0.0,
         timeout: int = 30,
-        llm_log_file: Optional[str] = None,
-        error_log_file: Optional[str] = None,
-        backend: Optional[LLMBackend] = None,
+        llm_log_file: str | None = None,
+        error_log_file: str | None = None,
+        backend: LLMBackend | None = None,
     ):
         """Initialize the service.
 

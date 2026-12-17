@@ -22,7 +22,7 @@ quoted with Xapian boolean-term rules. Anything the line format cannot carry
 """
 
 from dataclasses import dataclass
-from typing import Any, List, Mapping, Optional, Tuple
+from typing import Any, List, Mapping, Tuple
 
 # Gmail inbox tab (category_tab_map value) -> the tag lieer syncs it as.
 TAB_TAGS = {
@@ -52,7 +52,7 @@ class TagDecision:
     archive: bool = False
     mark_as_read: bool = False
     star: bool = False
-    tab: Optional[str] = None  # a TAB_TAGS key
+    tab: str | None = None  # a TAB_TAGS key
 
     @classmethod
     def from_actions(

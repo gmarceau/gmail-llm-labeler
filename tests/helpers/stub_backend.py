@@ -5,7 +5,7 @@ truncation, parsing, logs). The real backends are pinned against a fake HTTP
 server by tests/test_backend_contract.py.
 """
 
-from typing import List, Sequence, Union
+from typing import List, Sequence
 
 from email_labeler.llm_backend import ChatMessage
 
@@ -15,7 +15,7 @@ class StubBackend:
 
     name = "stub"
 
-    def __init__(self, answer: Union[str, Exception], model: str = "stub-model") -> None:
+    def __init__(self, answer: str | Exception, model: str = "stub-model") -> None:
         self.answer = answer
         self.model = model
         self.calls: List[tuple[List[ChatMessage], List[str]]] = []

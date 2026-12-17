@@ -12,7 +12,7 @@ misty_config.ConfigError; main() prints it to stderr and exits 2.
 import argparse
 import logging
 import sys
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List
 
 import misty_config
 
@@ -146,7 +146,7 @@ COMMANDS: Dict[str, Callable[[argparse.Namespace], int]] = {
 }
 
 
-def main(argv: Optional[List[str]] = None) -> int:
+def main(argv: List[str] | None = None) -> int:
     """Entry point of gmail-llm."""
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["llm-log"]:

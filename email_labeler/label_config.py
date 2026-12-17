@@ -27,7 +27,7 @@ pipeline had and 'label' dropped (REMOVED_KEYS) gives one error that names
 every such key in the file and says what replaced it.
 """
 
-from typing import Any, Dict, List, Literal, Mapping, Optional, Tuple
+from typing import Any, Dict, List, Literal, Mapping, Tuple
 
 import misty_config
 import yaml
@@ -166,8 +166,8 @@ class LabelPaths(_Strict):
     """The `paths:` block: where the LLM logs go. Unset, a log goes to the
     default log directory (see label.make_llm)."""
 
-    llm_log_file: Optional[str] = None
-    error_log_file: Optional[str] = None
+    llm_log_file: str | None = None
+    error_log_file: str | None = None
 
 
 class LabelExtract(_Strict):
@@ -225,18 +225,18 @@ class LabelTransform(_Strict):
     max_content_length: int = 4000
     timeout: int = 30
     max_consecutive_failures: int = Field(default=5, ge=1)
-    system_prompt: Optional[str] = None
-    user_prompt: Optional[str] = None
+    system_prompt: str | None = None
+    user_prompt: str | None = None
     sender_rules: Mapping[str, str] = {}  # full address or registered domain -> category
     personal_domains: Tuple[str, ...] = ()
-    sender_rules_file: Optional[str] = None  # relative to the config file
+    sender_rules_file: str | None = None  # relative to the config file
     llm_body_mode: Literal["none", "head", "full"] = "none"
     llm_body_head_lines: int = 20
     escalation: LabelEscalation = LabelEscalation()
     # Where ollama listens, ending in /v1. None: ollama_backend.OLLAMA_BASE_URL
     # (http://localhost:11434/v1). Write ${OLLAMA_BASE_URL} to read it from the
     # environment.
-    ollama_base_url: Optional[str] = None
+    ollama_base_url: str | None = None
     openrouter: LabelOpenRouter = LabelOpenRouter()
 
     @model_validator(mode="before")
@@ -315,7 +315,7 @@ def default_config_dir() -> str:
     return str(misty_config.find_config_dir(__file__))
 
 
-def load_label_file(path: Optional[str] = None, config_dir: Optional[str] = None) -> LabelFile:
+def load_label_file(path: str | None = None, config_dir: str | None = None) -> LabelFile:
     """Load and check the config of 'label'. Raises misty_config.ConfigError.
 
     With path, that one file; without, the misty cascade in config_dir

@@ -23,7 +23,7 @@ nothing about whether the LLM is back.
 """
 
 import logging
-from typing import List, Mapping, Optional, Protocol, Sequence, TextIO, Tuple
+from typing import List, Mapping, Protocol, Sequence, TextIO, Tuple
 
 from plumbum import local
 
@@ -107,14 +107,14 @@ LLM_LOG_NAME = "llm_interactions.json"
 ERROR_LOG_NAME = "categorization_errors.log"
 
 
-def log_path(value: Optional[str], default_name: str) -> str:
+def log_path(value: str | None, default_name: str) -> str:
     """A log path from the paths: block, absolute. Unset, it is default_name
     in the default log directory; no env var is read."""
     path = local.path(value) if value else local.path(str(get_default_log_dir())) / default_name
     return str(path)
 
 
-def _log_path(value: Optional[str], default_name: str) -> str:
+def _log_path(value: str | None, default_name: str) -> str:
     """log_path, its directory created."""
     path = log_path(value, default_name)
     local.path(path).dirname.mkdir()
@@ -122,7 +122,7 @@ def _log_path(value: Optional[str], default_name: str) -> str:
 
 
 def make_llm(
-    config: LabelConfig, paths: Optional[LabelPaths] = None, backend: str = "ollama"
+    config: LabelConfig, paths: LabelPaths | None = None, backend: str = "ollama"
 ) -> LLMService:
     """The LLM service for the config. paths (the same file's paths: block)
     says where its logs go, a log it leaves unset going to the default log
@@ -167,11 +167,11 @@ def make_llm(
 
 def run(
     config: LabelConfig,
-    limit: Optional[int],
+    limit: int | None,
     out: TextIO,
     dry_run: bool,
-    llm: Optional[LLMService] = None,
-    paths: Optional[LabelPaths] = None,
+    llm: LLMService | None = None,
+    paths: LabelPaths | None = None,
     backend: str = "ollama",
 ) -> int:
     """Classify the mail the query selects, apply its tag lines and print them.

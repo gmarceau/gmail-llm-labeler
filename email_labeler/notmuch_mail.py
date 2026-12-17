@@ -15,7 +15,7 @@ from email import policy
 from email.message import EmailMessage
 from email.parser import BytesParser
 from pathlib import Path, PurePosixPath
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, List
 
 from .errors import CLIError
 from .headers import CLASSIFICATION_HEADER_NAMES
@@ -47,7 +47,7 @@ def check_lieer_maildir(value: str) -> str:
     return str(path)
 
 
-def search(query: str, limit: Optional[int], lieer_maildir: str) -> List[Record]:
+def search(query: str, limit: int | None, lieer_maildir: str) -> List[Record]:
     """Messages matching query inside lieer's Maildir, newest first.
 
     Each record has the keys: id (the notmuch message id), subject, from, to,
@@ -152,7 +152,7 @@ def _split0(out: str) -> List[str]:
     return [item for item in out.split("\0") if item]
 
 
-def _notmuch(*args: str, input: Optional[str] = None) -> str:
+def _notmuch(*args: str, input: str | None = None) -> str:
     binary = shutil.which("notmuch")
     if binary is None:
         raise NotmuchError("notmuch not found on PATH")

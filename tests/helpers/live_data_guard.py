@@ -14,7 +14,7 @@ when the directory already exists.
 
 import os
 import sys
-from typing import Any, List, Optional, Tuple
+from typing import Any, List, Tuple
 
 from email_labeler import config
 
@@ -34,7 +34,7 @@ def protected_roots() -> Tuple[str, ...]:
     return (os.path.realpath(config.get_default_data_dir()),)
 
 
-def _as_path(target: Any) -> Optional[str]:
+def _as_path(target: Any) -> str | None:
     if isinstance(target, int):  # an already-open file descriptor
         return None
     try:

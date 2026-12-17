@@ -5,15 +5,15 @@ built from each test's own messages, or from the shared CORPUS for the golden
 output. Nothing here reads the real mail.
 
 To regenerate the golden output after a deliberate change:
-    UPDATE_GOLDEN=1 venv/bin/python -m pytest --no-cov tests/test_review_senders.py
+    UPDATE_GOLDEN=1 venv/bin/python -m pytest tests/test_review_senders.py
 """
 
 import logging
 import os
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Sequence, Tuple
 
 import pytest
 import yaml
@@ -80,10 +80,10 @@ def review_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ReviewDb:
 
     def build(
         messages: List[Dict[str, Any]],
-        sender_rules: Optional[Dict[str, str]] = None,
+        sender_rules: Dict[str, str] | None = None,
         personal_domains: Sequence[str] = (),
     ) -> Path:
-        now = datetime.now(timezone.utc).replace(microsecond=0)
+        now = datetime.now(UTC).replace(microsecond=0)
         corpus = {
             f"m{i}": CorpusMessage(
                 role="review-senders test message",
