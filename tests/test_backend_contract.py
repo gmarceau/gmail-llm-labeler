@@ -19,8 +19,9 @@ TestOllamaWire pins what is particular to ollama, over the wire: the health
 check and the start of 'ollama serve' when it is down, the PATH fallback for
 the binary, the num_ctx ladder, the structured-output schema, the gpt-oss
 system prompt. The unit tests in test_llm_service.py cover the same with
-mocks; these must keep passing, unchanged, when the backend interface is
-extracted (step 3b).
+mocks. When the backend interface was extracted (step 3b) these tests kept
+their assertions; only the patch targets moved from llm_service to
+ollama_backend, where the ollama code now lives.
 """
 
 import logging
@@ -32,7 +33,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 import pytest
 
-import email_labeler.llm_service as llm_service_module
+import email_labeler.ollama_backend as ollama_backend_module
 from email_labeler.llm_service import (
     DEFAULT_SYSTEM_PROMPT,
     LLMCategorizationError,
@@ -70,7 +71,7 @@ def _make_ollama(
     timeout: int,
 ) -> LLMService:
     del key_file  # ollama has no key
-    monkeypatch.setattr(llm_service_module, "OLLAMA_BASE_URL", fake.ollama_base_url)
+    monkeypatch.setattr(ollama_backend_module, "OLLAMA_BASE_URL", fake.ollama_base_url)
     return LLMService(
         categories=list(CATEGORIES),
         service="ollama",
@@ -271,7 +272,7 @@ class TestOllamaWire:
         def no_spawn() -> str:
             raise AssertionError("ollama is running: nothing should be spawned")
 
-        monkeypatch.setattr(llm_service_module, "_resolve_ollama_binary", no_spawn)
+        monkeypatch.setattr(ollama_backend_module, "_resolve_ollama_binary", no_spawn)
         fake_llm.script(["main", "newsletter"])
         svc = service()
         svc.categorize_email(EMAIL)
@@ -291,11 +292,11 @@ class TestOllamaWire:
         fake_binary.chmod(0o755)
         monkeypatch.setenv("PATH", str(tmp_path / "empty"))
         monkeypatch.setattr(
-            llm_service_module, "_OLLAMA_BIN_CANDIDATES", ("/nonexistent/ollama", str(fake_binary))
+            ollama_backend_module, "_OLLAMA_BIN_CANDIDATES", ("/nonexistent/ollama", str(fake_binary))
         )
         spawner = _FakeOllamaBinary(port)
-        monkeypatch.setattr(llm_service_module, "local", spawner)
-        monkeypatch.setattr(llm_service_module, "OLLAMA_BASE_URL", f"http://127.0.0.1:{port}/v1")
+        monkeypatch.setattr(ollama_backend_module, "local", spawner)
+        monkeypatch.setattr(ollama_backend_module, "OLLAMA_BASE_URL", f"http://127.0.0.1:{port}/v1")
         svc = LLMService(
             categories=list(CATEGORIES),
             service="ollama",
@@ -317,8 +318,8 @@ class TestOllamaWire:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setenv("PATH", str(tmp_path / "empty"))
-        monkeypatch.setattr(llm_service_module, "_OLLAMA_BIN_CANDIDATES", ("/nonexistent/ollama",))
-        monkeypatch.setattr(llm_service_module, "OLLAMA_BASE_URL", f"http://127.0.0.1:{_free_port()}/v1")
+        monkeypatch.setattr(ollama_backend_module, "_OLLAMA_BIN_CANDIDATES", ("/nonexistent/ollama",))
+        monkeypatch.setattr(ollama_backend_module, "OLLAMA_BASE_URL", f"http://127.0.0.1:{_free_port()}/v1")
         svc = LLMService(
             categories=list(CATEGORIES),
             service="ollama",
@@ -355,7 +356,7 @@ class TestOllamaWire:
         self, fake_llm: FakeLLMServer, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, body_chars: int, num_ctx: Optional[int]
     ) -> None:
         """None: beyond the ladder, served unquantized rather than clipped."""
-        monkeypatch.setattr(llm_service_module, "OLLAMA_BASE_URL", fake_llm.ollama_base_url)
+        monkeypatch.setattr(ollama_backend_module, "OLLAMA_BASE_URL", fake_llm.ollama_base_url)
         svc = LLMService(
             categories=list(CATEGORIES),
             service="ollama",
@@ -375,7 +376,7 @@ class TestOllamaWire:
     def test_gpt_oss_gets_its_system_prompt_with_reasoning(
         self, fake_llm: FakeLLMServer, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        monkeypatch.setattr(llm_service_module, "OLLAMA_BASE_URL", fake_llm.ollama_base_url)
+        monkeypatch.setattr(ollama_backend_module, "OLLAMA_BASE_URL", fake_llm.ollama_base_url)
         svc = LLMService(
             categories=list(CATEGORIES),
             service="ollama",

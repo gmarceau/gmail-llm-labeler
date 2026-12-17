@@ -26,7 +26,7 @@ from typing import Any, Dict, List, Optional
 import pydash
 import pytest
 
-import email_labeler.llm_service as llm_service_module
+import email_labeler.ollama_backend as ollama_backend_module
 import email_labeler.pipeline.load_stage as load_stage_module
 from email_labeler.email_processor import EmailProcessor
 from email_labeler.gmail_utils import CLASSIFICATION_HEADER_NAMES
@@ -147,7 +147,7 @@ def _stub_llm(fake_llm) -> None:
 
 def run_old_pipeline(fake_llm, monkeypatch) -> Dict[str, Any]:
     """Run the old stages on the corpus; return the decision record per corpus key."""
-    monkeypatch.setattr(llm_service_module, "OLLAMA_BASE_URL", fake_llm.ollama_base_url)
+    monkeypatch.setattr(ollama_backend_module, "OLLAMA_BASE_URL", fake_llm.ollama_base_url)
     _stub_llm(fake_llm)
 
     config = PipelineConfig.from_yaml(str(CONFIG_FILE))

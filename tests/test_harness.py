@@ -145,10 +145,10 @@ def test_fake_llm_health_check_is_not_counted(fake_llm):
 
 def test_real_llm_service_talks_to_fake_ollama(fake_llm, monkeypatch):
     """The existing ollama path works against the fake server unchanged."""
-    from email_labeler import llm_service
+    from email_labeler import ollama_backend
     from email_labeler.llm_service import LLMService
 
-    monkeypatch.setattr(llm_service, "OLLAMA_BASE_URL", fake_llm.ollama_base_url)
+    monkeypatch.setattr(ollama_backend, "OLLAMA_BASE_URL", fake_llm.ollama_base_url)
     fake_llm.script(["newsletter"])
     svc = LLMService(categories=["main", "newsletter"], service="ollama", model="m", timeout=5)
     category, _ = svc.categorize_email("Subject: weekly digest\n\nhello")

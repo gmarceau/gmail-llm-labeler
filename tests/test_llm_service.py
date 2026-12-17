@@ -6,7 +6,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from email_labeler import llm_service as llm_service_module
+from email_labeler import ollama_backend as ollama_backend_module
 from email_labeler.llm_service import LLMCategorizationError, LLMService
+from email_labeler.ollama_backend import OllamaBackend, num_ctx
 from email_labeler.pipeline.config import TransformConfig
 
 # Test categories for all tests
@@ -77,7 +79,7 @@ class TestLLMService:
         """The eager no-client path keeps the caller's model (bead 3zj: it used
         to overwrite it with the env-knob default)."""
         with (
-            patch("email_labeler.llm_service.httpx.get"),
+            patch("email_labeler.ollama_backend.httpx.get"),
             patch("email_labeler.llm_service.OpenAI"),
         ):
             service = LLMService(
@@ -341,8 +343,8 @@ class TestLLMService:
 
         # gpt-oss model on ollama with no custom prompt -> the gpt-oss default prompt
         with (
-            patch.object(LLMService, "_ensure_ollama_running"),
-            patch("email_labeler.llm_service.httpx.post") as mock_post,
+            patch.object(OllamaBackend, "ensure_running"),
+            patch("email_labeler.ollama_backend.httpx.post") as mock_post,
         ):
             llm_service = LLMService(
                 categories=TEST_CATEGORIES,
@@ -700,15 +702,9 @@ class TestOllamaNumCtx:
     def test_num_ctx_covers_prompt_and_snaps_to_ladder(self):
         """Needed-tokens estimate (chars/4 + response budget + slack) rounds
         UP to the next ladder rung: 4000 chars -> 2012 needed -> 2048."""
-        service = LLMService(
-            categories=TEST_CATEGORIES,
-            max_content_length=6000,
-            service="ollama",
-            lazy_init=True,
-        )
         messages = [{"role": "user", "content": "x" * 4000}]
 
-        assert service._num_ctx(messages) == 2048
+        assert num_ctx(messages) == 2048
 
     def test_num_ctx_quantizes_incident_prompts_to_one_rung(self):
         """The 2026-10-06 wedge reproduced: two wedged prompt lengths.
@@ -720,65 +716,41 @@ class TestOllamaNumCtx:
         timeouts). Both must now snap to the same 4096 rung so the second
         request reuses the first one's runner.
         """
-        service = LLMService(
-            categories=TEST_CATEGORIES,
-            max_content_length=6000,
-            service="ollama",
-            lazy_init=True,
-        )
-        rung_a = service._num_ctx([{"role": "user", "content": "x" * 5928}])
-        rung_b = service._num_ctx([{"role": "user", "content": "x" * 6004}])
+        rung_a = num_ctx([{"role": "user", "content": "x" * 5928}])
+        rung_b = num_ctx([{"role": "user", "content": "x" * 6004}])
 
         assert rung_a == rung_b == 4096
 
     def test_num_ctx_exceeds_default_context_for_production_emails(self):
         """A max_content_length=6000 email clears the historical 2048 default
         (the silent-clip failure mode), landing on the 4096 rung."""
-        service = LLMService(
-            categories=TEST_CATEGORIES,
-            max_content_length=6000,
-            service="ollama",
-            lazy_init=True,
-        )
         messages = [{"role": "user", "content": "Subject: review\n\n" + "word " * 1200}]
 
-        assert service._num_ctx(messages) == 4096
+        assert num_ctx(messages) == 4096
 
     def test_num_ctx_fits_largest_observed_prompt_on_4096(self):
         """The biggest production prompt seen in the interaction log (~12.2k
         message chars, from the pre-ladder era when -c 4096 runners spawned)
         still fits the 4096 rung with headroom for the response budget."""
-        service = LLMService(
-            categories=TEST_CATEGORIES,
-            max_content_length=6000,
-            service="ollama",
-            lazy_init=True,
-        )
         messages = [{"role": "user", "content": "x" * 12200}]
 
         # needed = 12200//4 + 500 + 512 = 4062 -> snapped to 4096
-        assert service._num_ctx(messages) == 4096
+        assert num_ctx(messages) == 4096
 
     def test_num_ctx_beyond_ladder_serves_unquantized(self):
         """A prompt larger than the top rung keeps its exact size — clipping a
         real prompt would recreate the empty-completion failure mode that
         motivated num_ctx in the first place, so quantization yields."""
-        service = LLMService(
-            categories=TEST_CATEGORIES,
-            max_content_length=6000,
-            service="ollama",
-            lazy_init=True,
-        )
         messages = [{"role": "user", "content": "x" * 30000}]
 
         # needed = 30000//4 + 500 + 512 = 8512 > 8192
-        assert service._num_ctx(messages) == 8512
+        assert num_ctx(messages) == 8512
 
     def test_request_carries_num_ctx_options(self):
         """The native call carries options.num_ctx sized for the prompt."""
         with (
-            patch.object(LLMService, "_ensure_ollama_running"),
-            patch("email_labeler.llm_service.httpx.post") as mock_post,
+            patch.object(OllamaBackend, "ensure_running"),
+            patch("email_labeler.ollama_backend.httpx.post") as mock_post,
         ):
             service = LLMService(
                 categories=TEST_CATEGORIES,
@@ -794,7 +766,7 @@ class TestOllamaNumCtx:
             service.categorize_email("Subject: Quarterly review\nFrom: cfo@example.com\n\nPlease review.")
 
         kwargs = mock_post.call_args[1]
-        assert kwargs["url"] == llm_service_module.OLLAMA_BASE_URL.replace("/v1", "") + "/api/chat"
+        assert kwargs["url"] == ollama_backend_module.OLLAMA_BASE_URL.replace("/v1", "") + "/api/chat"
         assert kwargs["timeout"] == 60
         body = kwargs["json"]
         assert body["model"] == "qwen2.5:7b"
@@ -802,13 +774,13 @@ class TestOllamaNumCtx:
         options = body["options"]
         assert options["num_predict"] == 500
         assert options["temperature"] == service.temperature
-        assert options["num_ctx"] == service._num_ctx(body["messages"])
+        assert options["num_ctx"] == num_ctx(body["messages"])
 
     def test_http_error_raises_and_logs(self):
         """A non-2xx ollama response surfaces as LLMCategorizationError, not silence."""
         with (
-            patch.object(LLMService, "_ensure_ollama_running"),
-            patch("email_labeler.llm_service.httpx.post") as mock_post,
+            patch.object(OllamaBackend, "ensure_running"),
+            patch("email_labeler.ollama_backend.httpx.post") as mock_post,
         ):
             service = LLMService(
                 categories=TEST_CATEGORIES,
@@ -830,8 +802,8 @@ class TestOllamaNumCtx:
         """The ollama native request carries timeout=TransformConfig.timeout."""
         config = TransformConfig(llm_service="ollama", timeout=120)
         with (
-            patch.object(LLMService, "_ensure_ollama_running"),
-            patch("email_labeler.llm_service.httpx.post") as mock_post,
+            patch.object(OllamaBackend, "ensure_running"),
+            patch("email_labeler.ollama_backend.httpx.post") as mock_post,
         ):
             service = LLMService(
                 categories=TEST_CATEGORIES,
@@ -872,8 +844,8 @@ class TestOllamaStructuredOutput:
 
     def _categorize_with_reply(self, content: str):
         with (
-            patch.object(LLMService, "_ensure_ollama_running"),
-            patch("email_labeler.llm_service.httpx.post") as mock_post,
+            patch.object(OllamaBackend, "ensure_running"),
+            patch("email_labeler.ollama_backend.httpx.post") as mock_post,
         ):
             service = LLMService(
                 categories=TEST_CATEGORIES,
@@ -922,7 +894,7 @@ class TestResolveOllamaBinary:
 
     def test_prefers_path_hit(self):
         with patch("shutil.which", return_value="/custom/dir/ollama"):
-            assert llm_service_module._resolve_ollama_binary() == "/custom/dir/ollama"
+            assert ollama_backend_module._resolve_ollama_binary() == "/custom/dir/ollama"
 
     def test_falls_back_to_absolute_candidates_when_path_is_stripped(self, tmp_path):
         binary = tmp_path / "ollama"
@@ -931,35 +903,35 @@ class TestResolveOllamaBinary:
         with (
             patch("shutil.which", return_value=None),
             patch.object(
-                llm_service_module, "_OLLAMA_BIN_CANDIDATES", (str(binary),)
+                ollama_backend_module, "_OLLAMA_BIN_CANDIDATES", (str(binary),)
             ),
         ):
-            assert llm_service_module._resolve_ollama_binary() == str(binary)
+            assert ollama_backend_module._resolve_ollama_binary() == str(binary)
 
     def test_raises_naming_searched_locations_when_not_found(self):
         with (
             patch("shutil.which", return_value=None),
             patch.object(
-                llm_service_module, "_OLLAMA_BIN_CANDIDATES", ("/nonexistent/ollama",)
+                ollama_backend_module, "_OLLAMA_BIN_CANDIDATES", ("/nonexistent/ollama",)
             ),
         ):
             with pytest.raises(RuntimeError) as excinfo:
-                llm_service_module._resolve_ollama_binary()
+                ollama_backend_module._resolve_ollama_binary()
         assert "/nonexistent/ollama" in str(excinfo.value)
         assert "ollama binary not found" in str(excinfo.value)
 
     def test_ensure_ollama_running_spawns_resolved_binary(self):
         """Server down: spawn uses the resolved absolute path, not a bare PATH lookup."""
-        service = LLMService.__new__(LLMService)  # no __init__: only module state is used
+        backend = OllamaBackend(model="m", temperature=0.0, timeout=5)
         with (
-            patch.object(llm_service_module, "local") as mock_local,
+            patch.object(ollama_backend_module, "local") as mock_local,
             patch.object(
-                llm_service_module, "_resolve_ollama_binary", return_value="/resolved/ollama"
+                ollama_backend_module, "_resolve_ollama_binary", return_value="/resolved/ollama"
             ),
-            patch.object(llm_service_module.httpx, "get", side_effect=[OSError("down"), MagicMock()]),
-            patch.object(llm_service_module.time, "sleep"),
+            patch.object(ollama_backend_module.httpx, "get", side_effect=[OSError("down"), MagicMock()]),
+            patch.object(ollama_backend_module.time, "sleep"),
         ):
-            service._ensure_ollama_running()
+            backend.ensure_running()
 
         mock_local.__getitem__.assert_called_once_with("/resolved/ollama")
         mock_local.__getitem__.return_value.popen.assert_called_once_with(["serve"])

@@ -551,9 +551,9 @@ def config_file(tmp_path):
 @pytest.fixture
 def ollama(fake_llm, monkeypatch):
     """fake_llm scripted with the golden answers, as the ollama the LLM service calls."""
-    import email_labeler.llm_service as llm_service_module
+    import email_labeler.ollama_backend as ollama_backend_module
     from tests.test_golden_decisions import _stub_llm
 
-    monkeypatch.setattr(llm_service_module, "OLLAMA_BASE_URL", fake_llm.ollama_base_url)
+    monkeypatch.setattr(ollama_backend_module, "OLLAMA_BASE_URL", fake_llm.ollama_base_url)
     _stub_llm(fake_llm)
     return fake_llm

@@ -11,6 +11,8 @@ vars:
     email_labeler/tag_lines.py
     email_labeler/notmuch_mail.py
     email_labeler/classify.py
+    email_labeler/llm_backend.py
+    email_labeler/ollama_backend.py
     tests/helpers
     tests/test_backend_contract.py
     tests/test_classify.py
@@ -19,6 +21,7 @@ vars:
     tests/test_label_config.py
     tests/test_label_dry_run.py
     tests/test_label_idempotence.py
+    tests/test_llm_backend.py
     tests/test_notmuch_mail.py
     tests/test_tag_lines.py
 

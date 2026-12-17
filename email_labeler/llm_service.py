@@ -2,22 +2,19 @@
 
 import json
 import logging
-import os
-import shutil
 import time
 from datetime import datetime
 from typing import Dict, List, Optional, Tuple
 
-import httpx
 from openai import OpenAI
-from plumbum import local
 
 from .config import (
     ERROR_LOG_FILE,
     LLM_LOG_FILE,
-    OLLAMA_BASE_URL,
     OPENAI_API_KEY,
 )
+from .llm_backend import ChatMessage, LLMBackend
+from .ollama_backend import OllamaBackend
 
 
 class LLMCategorizationError(Exception):
@@ -55,52 +52,20 @@ _SUPPORTED_SERVICES = ("openai", "ollama")
 # config.transform.model; these defaults only serve standalone LLMService use.
 _DEFAULT_MODELS = {"openai": "gpt-4o-mini", "ollama": "llama3.1"}
 
-# Response budget per request — flows to OpenAI max_tokens / ollama num_predict.
+# Response budget per request for the direct openai service (OpenAI
+# max_tokens). The ollama backend has its own (ollama_backend.MAX_TOKENS).
 _MAX_TOKENS = 500
-
-# Context-size buckets for ollama num_ctx (see LLMService._num_ctx). ollama
-# spawns a fresh llama-server — with its own private copy of the model
-# weights — for every distinct context size instead of reusing a loaded
-# runner that could serve the request. Requesting num_ctx proportionate to
-# each prompt therefore accumulated duplicate runners until memory pressure
-# wedged the machine (2026-10-06 incident: five qwen2.5:7b runners resident
-# on a 16GB M1, 28GB of swap in use; a mid-run spawn took >120s to load and
-# five consecutive emails timed out — the "Shortcuts automation timed out"
-# report). All requests must snap to one of a few coarse sizes so a single
-# warm runner serves the whole batch.
-_CTX_LADDER = (2048, 4096, 8192)
-
-# Absolute fallbacks for scheduled-run environments whose PATH omits
-# Homebrew (observed: PATH had ~/.cargo/bin but not /opt/homebrew/bin,
-# so `local["ollama"]` raised CommandNotFound while ollama sat installed).
-_OLLAMA_BIN_CANDIDATES = (
-    "/opt/homebrew/bin/ollama",  # macOS Apple Silicon (Homebrew)
-    "/usr/local/bin/ollama",  # macOS Intel (Homebrew) / manual install
-    "/usr/bin/ollama",  # Linux distro package
-)
-
-
-def _resolve_ollama_binary() -> str:
-    """Find the ollama executable, falling back to absolute paths when PATH is stripped.
-
-    Raises RuntimeError naming the searched locations when nothing is found,
-    so the error says "ollama binary not found" instead of a bare CommandNotFound.
-    """
-    found = shutil.which("ollama")
-    if found:
-        return found
-    for candidate in _OLLAMA_BIN_CANDIDATES:
-        if os.access(candidate, os.X_OK):
-            return candidate
-    raise RuntimeError(
-        "ollama binary not found: not on PATH and none of "
-        + ", ".join(_OLLAMA_BIN_CANDIDATES)
-        + " are executable. Install ollama or add it to PATH."
-    )
 
 
 class LLMService:
-    """Handles email categorization using LLM (OpenAI or Ollama)."""
+    """Categorizes one email with an LLM.
+
+    The shared part lives here: prompt rendering, truncation, response
+    parsing, the interaction and error logs. The request itself goes to a
+    backend (llm_backend.LLMBackend): ollama_backend.OllamaBackend for the
+    "ollama" service. The direct "openai" service predates the interface and
+    stays inline until slice 5 deletes it.
+    """
 
     def __init__(
         self,
@@ -117,6 +82,7 @@ class LLMService:
         timeout: int = 30,
         llm_log_file: Optional[str] = None,
         error_log_file: Optional[str] = None,
+        backend: Optional[LLMBackend] = None,
     ):
         """Initialize the LLM client.
 
@@ -146,9 +112,11 @@ class LLMService:
                 error logs. None means config.py's LLM_LOG_FILE/ERROR_LOG_FILE,
                 which come from the CONFIG_FILE env var at import; a command
                 with its own --config passes that file's paths here.
+            backend: A backend to send the requests to. When given, service
+                and model are ignored and come from the backend.
         """
-        service = service.lower()
-        if service not in _SUPPORTED_SERVICES:
+        service = backend.name if backend is not None else service.lower()
+        if backend is None and service not in _SUPPORTED_SERVICES:
             raise ValueError(
                 f"Unknown LLM service {service!r}: expected one of {sorted(_SUPPORTED_SERVICES)}"
             )
@@ -163,9 +131,16 @@ class LLMService:
         self.gpt_oss_reasoning = gpt_oss_reasoning
         self.llm_log_file = llm_log_file
         self.error_log_file = error_log_file
-        self.model = model or _DEFAULT_MODELS[service]
-        # The openai service keeps an SDK client; the ollama service calls its
-        # native /api/chat per request (see _call_ollama) and holds no client.
+        if backend is None and service == "ollama":
+            backend = OllamaBackend(
+                model=model or _DEFAULT_MODELS[service],
+                temperature=temperature,
+                timeout=timeout,
+            )
+        self.backend = backend
+        self.model = backend.model if backend is not None else model or _DEFAULT_MODELS[service]
+        # The direct openai service keeps an SDK client; backends hold their
+        # own transport.
         self.llm_client: Optional[OpenAI] = llm_client if service == "openai" else None
         if service == "openai" and self.llm_client is None and not lazy_init:
             self.llm_client = self._get_llm_client()
@@ -175,41 +150,18 @@ class LLMService:
         if self.service == "openai" and self.llm_client is None and self._lazy_init:
             self.llm_client = self._get_llm_client()
 
-    def _ensure_ollama_running(self):
-        """Start ollama serve if it's not already reachable."""
-        try:
-            httpx.get(OLLAMA_BASE_URL.replace("/v1", ""), timeout=2)
-            return  # Already running
-        except Exception:
-            pass
-
-        logging.info("Ollama not reachable, starting ollama serve...")
-        local[_resolve_ollama_binary()].popen(["serve"])
-
-        # Wait up to 10s for it to become ready
-        for _ in range(20):
-            time.sleep(0.5)
-            try:
-                httpx.get(OLLAMA_BASE_URL.replace("/v1", ""), timeout=1)
-                logging.info("Ollama started successfully.")
-                return
-            except Exception:
-                pass
-
-        raise RuntimeError("Timed out waiting for ollama serve to start")
-
     def _get_llm_client(self) -> OpenAI:
         """Construct the OpenAI SDK client (openai service only).
 
         Carries self.timeout: a client without a request timeout parks its
         thread in select() forever when the call never returns (observed: a
-        scheduled run hung for 27 days on one such call). The ollama service
-        has no client — it calls the native /api/chat in _call_ollama.
+        scheduled run hung for 27 days on one such call). Other services go
+        through a backend, which holds its own transport.
         """
         if self.service != "openai":
             raise RuntimeError(
                 f"_get_llm_client is openai-only; the {self.service!r} service "
-                "uses its native transport in _call_ollama"
+                "uses its backend's own transport"
             )
         logging.info(f"Using OpenAI with model {self.model}")
         return OpenAI(api_key=OPENAI_API_KEY, timeout=self.timeout)
@@ -279,9 +231,9 @@ class LLMService:
             self._log_error(email_content, str(e))
             raise LLMCategorizationError(f"LLM categorization failed: {str(e)}") from e
 
-    def _build_messages(self, email_content: str) -> list:
-        """Build messages for the LLM based on the service type."""
-        messages = []
+    def _build_messages(self, email_content: str) -> List[ChatMessage]:
+        """Render the system and user prompts into the two chat messages."""
+        messages: List[ChatMessage] = []
 
         # Prepare template variables
         template_vars = {
@@ -314,13 +266,13 @@ class LLMService:
         messages.append({"role": "user", "content": user_content})
         return messages
 
-    def _call_llm(self, messages: list, email_content: str) -> str:
+    def _call_llm(self, messages: List[ChatMessage], email_content: str) -> str:
         """Make the API call to the LLM."""
         start_time = time.time()
 
         logging.debug(f"Calling {self.service} API with model {self.model}")
-        if self.service == "ollama":
-            content = self._call_ollama(messages)
+        if self.backend is not None:
+            content = self.backend.complete(messages, self.categories)
         else:
             assert self.llm_client is not None, "LLM client must be initialized"
             response = self.llm_client.chat.completions.create(  # type: ignore[call-overload]
@@ -339,77 +291,13 @@ class LLMService:
 
         return content  # type: ignore[no-any-return]
 
-    def _call_ollama(self, messages: list) -> str:
-        """Call ollama's native /api/chat over httpx.
-
-        The OpenAI-compat /v1 endpoint drops num_ctx entirely (verified against
-        ollama 0.32.5: neither a top-level num_ctx nor nested options.num_ctx
-        reaches the runner) and silently clips oversized prompts to ~2k tokens
-        with degenerate output — the empty-completion failure mode of
-        2026-10-04. The native endpoint honors options, so the ollama service
-        speaks it directly: one transport, no dummy api key. num_ctx comes
-        from _num_ctx's coarse ladder, not the raw prompt length, so ollama
-        keeps one loaded runner instead of spawning a private model copy per
-        distinct prompt size (the 2026-10-06 runner-stampede incident).
-        The format field is a JSON schema (structured outputs): ollama
-        constrains decoding so category can only be a configured label.
-        """
-        self._ensure_ollama_running()
-        response = httpx.post(
-            url=OLLAMA_BASE_URL.replace("/v1", "") + "/api/chat",
-            json={
-                "model": self.model,
-                "messages": messages,
-                "stream": False,
-                "format": {
-                    "type": "object",
-                    "properties": {
-                        "category": {"type": "string", "enum": list(self.categories)},
-                        "explanation": {"type": "string"},
-                    },
-                    "required": ["category", "explanation"],
-                },
-                "options": {
-                    "num_ctx": self._num_ctx(messages),
-                    "temperature": self.temperature,
-                    "num_predict": _MAX_TOKENS,
-                },
-            },
-            timeout=self.timeout,
-        )
-        response.raise_for_status()
-        return response.json()["message"]["content"]
-
-    def _num_ctx(self, messages: list) -> int:
-        """Context window for one ollama request: sized to cover the prompt,
-        then snapped UP the _CTX_LADDER to the next coarse bucket.
-
-        Needed tokens are over-estimated at 4 chars per token (English runs
-        4-5) plus the response budget and slack, so the prompt is never
-        clipped — then the ladder quantizes the result so requests of
-        similar size hit the same num_ctx and ollama reuses its loaded
-        runner instead of spawning a duplicate one (see _CTX_LADDER).
-        """
-        needed = (
-            sum(len(message["content"]) for message in messages) // 4
-            + _MAX_TOKENS
-            + 512
-        )
-        for step in _CTX_LADDER:
-            if needed <= step:
-                return step
-        # Beyond the ladder. This pipeline's prompts stay far below it in
-        # practice (user prompt ~3.5k chars + max_content_length), so this
-        # is a degenerate case — serve it unquantized rather than clip.
-        return needed
-
     def _parse_response(self, response_text: str, subject: str = "Unknown") -> Tuple[str, str]:
         """Parse and validate the LLM response.
 
         Empty, unparseable, or unknown-category responses raise ValueError;
         categorize_email turns that into an error-log entry and an
         LLMCategorizationError — never a silently invented category. No
-        free-text scan or fuzzy match: the ollama call constrains output to
+        free-text scan or fuzzy match: the ollama backend constrains output to
         the category enum, so an off-schema reply is an error and the message
         stays uncategorized until the next run.
         """
