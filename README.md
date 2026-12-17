@@ -54,8 +54,9 @@ installed from.
 
 ## Mail setup
 
-The Google sign-in lives in lieer, not here. The full notmuch and lieer setup
-on macOS, from the Google OAuth client to the first tag round trip, is in
+lieer does the Google sign-in; `gmail-llm` needs none. The full notmuch and
+lieer setup on macOS, from the Google OAuth client to the first tag round
+trip, is in
 [SETUP.md](https://github.com/gmarceau/emacs-bagatelle--notmuch-lieer-pandoc-openrouter/blob/main/SETUP.md)
 of emacs-bagatelle--notmuch-lieer-pandoc-openrouter. In short:
 
