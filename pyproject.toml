@@ -102,19 +102,4 @@ known-first-party = ["email_labeler"]
 python_version = "3.12"
 plugins = ["pydantic.mypy"]
 explicit_package_bases = true
-warn_return_any = true
-warn_unused_configs = true
-disallow_untyped_defs = false
-disallow_any_unimported = false
-no_implicit_optional = true
-warn_redundant_casts = true
-warn_unused_ignores = true
-warn_no_return = true
-check_untyped_defs = true
-strict_equality = true
-
-[[tool.mypy.overrides]]
-module = [
-    "plumbum.*",
-]
-ignore_missing_imports = true
+strict = true

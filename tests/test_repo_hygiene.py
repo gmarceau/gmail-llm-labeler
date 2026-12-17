@@ -105,6 +105,7 @@ def test_every_tool_targets_the_python_floor() -> None:
 def test_ollama_is_reached_over_http_not_through_a_package() -> None:
     """The 'ollama' extra installed a client nobody imports; ollama_backend
     speaks HTTP with httpx."""
-    mypy_modules = [m for o in PYPROJECT["tool"]["mypy"]["overrides"] for m in o["module"]]
+    overrides = PYPROJECT["tool"]["mypy"].get("overrides", [])
+    mypy_modules = [m for o in overrides for m in o["module"]]
     assert "ollama.*" not in mypy_modules
     assert "ollama" not in {_requirement_name(r) for r in PYPROJECT["project"]["dependencies"]}
