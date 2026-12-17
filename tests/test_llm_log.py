@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from email_labeler import llm_log
+from email_labeler import cli, llm_log
 
 BASE_TS = datetime(2026, 10, 4, 11, 0, 0).timestamp()
 
@@ -47,7 +47,7 @@ class LogToolTestCase(unittest.TestCase):
     def run_cli(self, argv: list[str]) -> str:
         out = io.StringIO()
         with redirect_stdout(out):
-            code = llm_log.main(argv)
+            code = cli.main(["llm-log", *argv])
         self.assertEqual(code, 0)
         return out.getvalue()
 

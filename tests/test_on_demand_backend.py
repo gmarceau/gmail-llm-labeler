@@ -11,7 +11,8 @@ LLM server; openrouter uses the dummy key file, never the real one.
 
 import sys
 from pathlib import Path
-from typing import Any, Dict, Tuple
+from types import SimpleNamespace
+from typing import Any, Dict, List, Tuple
 
 import pytest
 import yaml
@@ -19,6 +20,7 @@ from misty_config import ConfigError
 
 import email_labeler.openrouter_backend as openrouter_backend_module
 from email_labeler import cli
+from email_labeler import label as label_module
 from email_labeler.label import make_llm
 from email_labeler.label_config import LabelConfig
 from email_labeler.ollama_backend import OllamaBackend
@@ -93,19 +95,37 @@ def test_the_openrouter_settings_block_still_loads(tmp_path: Path) -> None:
 # --- the flag picks the backend ----------------------------------------------------
 
 
-def test_label_backend_defaults_to_ollama() -> None:
-    args = cli.create_parser().parse_args(["label"])
-    assert args.backend == "ollama"
+@pytest.fixture
+def backends(monkeypatch: pytest.MonkeyPatch) -> List[str]:
+    """The backend each 'label' run asks for (config load and run stubbed)."""
+    seen: List[str] = []
+    loaded = SimpleNamespace(pipeline=object(), paths=object())
+    monkeypatch.setattr(cli, "load_label_file", lambda path=None: loaded)
+
+    def run(*args: Any, backend: str, **kwargs: Any) -> int:
+        seen.append(backend)
+        return 0
+
+    monkeypatch.setattr(label_module, "run", run)
+    return seen
 
 
-def test_label_backend_accepts_openrouter() -> None:
-    args = cli.create_parser().parse_args(["label", "--backend", "openrouter"])
-    assert args.backend == "openrouter"
+def test_label_backend_defaults_to_ollama(backends: List[str]) -> None:
+    _, code = cli.GmailLLM.run(["gmail-llm", "label"], exit=False)
+    assert code == 0
+    assert backends == ["ollama"]
 
 
-def test_label_backend_rejects_others(capsys: pytest.CaptureFixture[str]) -> None:
-    with pytest.raises(SystemExit):
-        cli.create_parser().parse_args(["label", "--backend", "openai"])
+def test_label_backend_accepts_openrouter(backends: List[str]) -> None:
+    _, code = cli.GmailLLM.run(["gmail-llm", "label", "--backend", "openrouter"], exit=False)
+    assert code == 0
+    assert backends == ["openrouter"]
+
+
+def test_label_backend_rejects_others(backends: List[str]) -> None:
+    _, code = cli.GmailLLM.run(["gmail-llm", "label", "--backend", "openai"], exit=False)
+    assert code == 2
+    assert backends == []
 
 
 def test_make_llm_without_a_backend_is_ollama(tmp_path: Path) -> None:

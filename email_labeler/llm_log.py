@@ -13,6 +13,8 @@ classify.build_email_content, while test fixtures pass bare strings like
 The log files are the label config's paths: (--config FILE, or the config/
 cascade), unless --log / --errors-log name them.
 
+LlmLog is the plumbum app behind 'gmail-llm llm-log' (cli.py mounts it).
+
 Bare invocation (no subcommand) dumps every record as one enriched
 JSON line. Pipe it to yq/jq/grep for ad-hoc analysis: every filter
 (production-only, time range, sender) is a select in the pipe tool.
@@ -20,15 +22,17 @@ The human subcommands (days/runs/show) summarize instead. The error
 log needs no dump mode: it is already compact JSONL.
 """
 
-import argparse
 import json
 import os
 import statistics
 import sys
 from collections import Counter
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Callable, Dict, List
+
+from plumbum import cli
 
 from .label import ERROR_LOG_NAME, LLM_LOG_NAME, log_path
 from .label_config import load_label_file
@@ -176,34 +180,54 @@ def _duration_line(run: List[Record]) -> str:
     )
 
 
-def _selected_records(args: argparse.Namespace) -> List[Record]:
-    path = _log_file(args, errors=getattr(args, "errors", False))
-    records = load_records(path)
-    if args.since:
-        records = [r for r in records if r.time >= args.since]
+@dataclass(frozen=True)
+class Logs:
+    """Which log files to read: llm-log's --config, --log and --errors-log."""
+
+    config: str | None = None
+    log: str | None = None
+    errors_log: str | None = None
+
+    def path(self, errors: bool) -> str:
+        """The log to read: --errors-log / --log when given, else the label
+        config's paths: (read only then, so a named log needs no config)."""
+        named = self.errors_log if errors else self.log
+        if named is not None:
+            return named
+        paths = load_label_file(self.config).paths
+        if errors:
+            return log_path(paths.error_log_file, ERROR_LOG_NAME)
+        return log_path(paths.llm_log_file, LLM_LOG_NAME)
+
+
+def _selected_records(logs: Logs, since: datetime | None, errors: bool = False) -> List[Record]:
+    records = load_records(logs.path(errors))
+    if since:
+        records = [r for r in records if r.time >= since]
     return records
 
 
-def _visibility_filter(records: List[Record], args: argparse.Namespace) -> List[Record]:
+def _visibility_filter(records: List[Record], real: bool, test: bool) -> List[Record]:
     """Apply --real/--test if either was set."""
-    if getattr(args, "real", False):
+    if real:
         return [r for r in records if r.is_production]
-    if getattr(args, "test", False):
+    if test:
         return [r for r in records if not r.is_production]
     return records
 
 
-def cmd_dump(args: argparse.Namespace) -> int:
+def cmd_dump(
+    logs: Logs, since: datetime | None = None, real: bool = False, test: bool = False
+) -> int:
     """Emit enriched records as JSON lines, to pipe to yq/jq/grep."""
-    records = _visibility_filter(_selected_records(args), args)
-    for rec in records:
+    for rec in _visibility_filter(_selected_records(logs, since), real, test):
         print(json.dumps(rec.enriched(), ensure_ascii=False))
     return 0
 
 
-def cmd_days(args: argparse.Namespace) -> int:
+def cmd_days(logs: Logs, since: datetime | None = None, errors: bool = False) -> int:
     by_date: Dict[str, List[Record]] = {}
-    for rec in _selected_records(args):
+    for rec in _selected_records(logs, since, errors):
         by_date.setdefault(rec.time.strftime("%Y-%m-%d"), []).append(rec)
     if not by_date:
         print("no records")
@@ -217,12 +241,12 @@ def cmd_days(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_runs(args: argparse.Namespace) -> int:
-    records = [r for r in _selected_records(args) if r.is_production]
+def cmd_runs(logs: Logs, since: datetime | None = None, gap: int = RUN_GAP_MINUTES) -> int:
+    records = [r for r in _selected_records(logs, since) if r.is_production]
     if not records:
         print("no production records")
         return 0
-    for run in split_runs(records, args.gap):
+    for run in split_runs(records, gap):
         print(
             f"{run[0].time:%Y-%m-%d %H:%M:%S} -> {run[-1].time:%H:%M:%S}"
             f"  {len(run)} calls  {_duration_line(run)}"
@@ -231,10 +255,17 @@ def cmd_runs(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_show(args: argparse.Namespace) -> int:
-    records = _visibility_filter(_selected_records(args), args)
+def cmd_show(
+    logs: Logs,
+    since: datetime | None = None,
+    real: bool = False,
+    test: bool = False,
+    full: bool = False,
+    errors: bool = False,
+) -> int:
+    records = _visibility_filter(_selected_records(logs, since, errors), real, test)
     for rec in records:
-        if args.full:
+        if full:
             print(json.dumps(rec.raw, indent=2))
         else:
             duration = f"{rec.raw['duration']:6.1f}s" if "duration" in rec.raw else "     -"
@@ -245,99 +276,125 @@ def cmd_show(args: argparse.Namespace) -> int:
     return 0
 
 
-def _log_file(args: argparse.Namespace, errors: bool) -> str:
-    """The log to read: --errors-log / --log when given, else the label
-    config's paths: (read only then, so a named log needs no config)."""
-    named: str | None = args.errors_log if errors else args.log
-    if named is not None:
-        return named
-    paths = load_label_file(args.config).paths
-    if errors:
-        return log_path(paths.error_log_file, ERROR_LOG_NAME)
-    return log_path(paths.llm_log_file, LLM_LOG_NAME)
-
-
-def _parse_since(value: str) -> datetime:
+def _quiet_on_broken_pipe(command: Callable[[], int]) -> int:
+    """command(); when downstream (head/grep/yq) closes the pipe, exit 0 quietly."""
     try:
+        return command()
+    except BrokenPipeError:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return 0
+
+
+class _Date:
+    """The type of --since: YYYY-MM-DD[ HH:MM]. plumbum prints str() of it in
+    the help and in the error for a bad value."""
+
+    def __call__(self, value: str) -> datetime:
         return datetime.fromisoformat(value)
-    except ValueError as e:
-        raise argparse.ArgumentTypeError(
-            f"expected YYYY-MM-DD[ HH:MM], got {value!r}"
-        ) from e
+
+    def __str__(self) -> str:
+        return "date"
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="gmail-llm llm-log",
-        description="Read-only analysis of the LLM interaction and error logs.",
+class LlmLog(cli.Application):
+    """Read the LLM interaction and error logs (read-only).
+
+    With no subcommand, dumps every record as one JSON line.
+    """
+
+    DESCRIPTION = (
+        "Read the LLM interaction and error logs. "
+        "With no subcommand, dump every record as one JSON line"
     )
-    parser.add_argument(
-        "--config", "-c", default=None,
+
+    config = cli.SwitchAttr(
+        ["-c", "--config"], str, default=None,
         help="the 'label' config whose paths: name the logs "
         "(default: config/default.yml + config/local.yml)",
     )
-    parser.add_argument(
-        "--log", default=None, help="interaction log file (default: the config's llm_log_file)"
+    log = cli.SwitchAttr(
+        "--log", str, default=None,
+        help="interaction log file (default: the config's llm_log_file)",
     )
-    parser.add_argument(
-        "--errors-log", default=None,
+    errors_log = cli.SwitchAttr(
+        "--errors-log", str, default=None,
         help="error log file (default: the config's error_log_file)",
     )
-    sub = parser.add_subparsers(dest="command")
 
-    def add(name: str, help: str) -> argparse.ArgumentParser:
-        sp = sub.add_parser(name, help=help)
-        sp.add_argument(
-            "--since",
-            type=_parse_since,
-            metavar="YYYY-MM-DD[ HH:MM]",
-            help="only records at/after this time",
+    def logs(self) -> Logs:
+        return Logs(self.config, self.log, self.errors_log)
+
+    def main(self, *args: str) -> int:
+        if args:
+            print(f"llm-log: error: unknown command {args[0]!r}", file=sys.stderr)
+            return 2
+        if self.nested_command:
+            return 0
+        return _quiet_on_broken_pipe(lambda: cmd_dump(self.logs()))
+
+
+class _LogCommand(cli.Application):
+    """A subcommand of llm-log: --since, and the log files its parent names."""
+
+    since = cli.SwitchAttr(
+        "--since", _Date(), default=None, argname="YYYY-MM-DD[ HH:MM]",
+        help="only records at/after this time",
+    )
+
+    def logs(self) -> Logs:
+        parent = self.parent
+        assert isinstance(parent, LlmLog)
+        return parent.logs()
+
+
+@LlmLog.subcommand("dump")
+class Dump(_LogCommand):
+    """enriched records as JSON lines (pipe to yq/jq/grep)"""
+
+    real = cli.Flag("--real", help="only production records")
+    test = cli.Flag("--test", help="only test-suite pollution")
+
+    def main(self) -> int:
+        return _quiet_on_broken_pipe(
+            lambda: cmd_dump(self.logs(), self.since, self.real, self.test)
         )
-        return sp
 
-    dump = add("dump", help="enriched records as JSON lines (pipe to yq/jq/grep)")
-    dump.add_argument("--real", action="store_true", help="only production records")
-    dump.add_argument("--test", action="store_true", help="only test-suite pollution")
-    dump.set_defaults(func=cmd_dump)
 
-    days = add("days", help="per-day counts, production vs test pollution")
-    days.add_argument(
-        "--errors", action="store_true", help="analyze the error log instead"
+@LlmLog.subcommand("days")
+class Days(_LogCommand):
+    """per-day counts, production vs test pollution"""
+
+    errors = cli.Flag("--errors", help="analyze the error log instead")
+
+    def main(self) -> int:
+        return _quiet_on_broken_pipe(lambda: cmd_days(self.logs(), self.since, self.errors))
+
+
+@LlmLog.subcommand("runs")
+class Runs(_LogCommand):
+    """contiguous production runs (split at time gaps)"""
+
+    gap = cli.SwitchAttr(
+        "--gap", int, default=RUN_GAP_MINUTES, argname="MIN",
+        help="gap in minutes that splits runs",
     )
-    days.set_defaults(func=cmd_days)
 
-    runs = add("runs", help="contiguous production runs (split at time gaps)")
-    runs.add_argument(
-        "--gap",
-        type=int,
-        default=RUN_GAP_MINUTES,
-        metavar="MIN",
-        help="gap in minutes that splits runs (default: %(default)s)",
-    )
-    runs.set_defaults(func=cmd_runs)
-
-    show = add("show", help="one line per record")
-    show.add_argument("--real", action="store_true", help="only production records")
-    show.add_argument("--test", action="store_true", help="only test-suite pollution")
-    show.add_argument("--full", action="store_true", help="print full JSON objects")
-    show.add_argument("--errors", action="store_true", help="read the error log instead")
-    show.set_defaults(func=cmd_show)
-
-    return parser
+    def main(self) -> int:
+        return _quiet_on_broken_pipe(lambda: cmd_runs(self.logs(), self.since, self.gap))
 
 
-def main(argv: List[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
-    if args.command is None:  # bare invocation: dump everything
-        args.command = "dump"
-        args.func = cmd_dump
-        args.since = None
-        args.real = False
-        args.test = False
-    try:
-        code: int = args.func(args)
-        return code
-    except BrokenPipeError:
-        # Downstream (head/grep/yq) closed the pipe: exit quietly.
-        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
-        return 0
+@LlmLog.subcommand("show")
+class Show(_LogCommand):
+    """one line per record"""
+
+    real = cli.Flag("--real", help="only production records")
+    test = cli.Flag("--test", help="only test-suite pollution")
+    full = cli.Flag("--full", help="print full JSON objects")
+    errors = cli.Flag("--errors", help="read the error log instead")
+
+    def main(self) -> int:
+        return _quiet_on_broken_pipe(
+            lambda: cmd_show(
+                self.logs(), self.since, self.real, self.test, self.full, self.errors
+            )
+        )

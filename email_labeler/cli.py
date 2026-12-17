@@ -9,12 +9,12 @@ A command that cannot do its job raises a CLIError or a
 misty_config.ConfigError; main() prints it to stderr and exits 2.
 """
 
-import argparse
 import logging
 import sys
-from typing import Callable, Dict, List
+from typing import List
 
 import misty_config
+from plumbum import cli
 
 from . import label as label_module
 from . import llm_log
@@ -41,130 +41,126 @@ def setup_logging(verbosity: int) -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
-def create_parser() -> argparse.ArgumentParser:
-    """The argument parser of gmail-llm."""
-    parser = argparse.ArgumentParser(
-        prog="gmail-llm",
-        description="Label Gmail mail (read through lieer and notmuch) with an LLM",
-    )
-    subparsers = parser.add_subparsers(dest="command", help="Available commands")
+class GmailLLM(cli.Application):
+    """gmail-llm: the top command. It only dispatches to a subcommand."""
 
-    label_parser = subparsers.add_parser(
-        "label", help="Classify mail from notmuch and write the tags (notmuch tag --batch)"
-    )
-    label_parser.add_argument("--config", "-c", type=str,
-                              help="Configuration YAML file, read alone "
-                                   "(default: config/default.yml + config/local.yml)")
-    label_parser.add_argument("--dry-run", action="store_true",
-                              help="Print the tag lines; write no tag")
-    label_parser.add_argument("--limit", type=int, help="Classify at most this many messages")
-    label_parser.add_argument(
-        "--backend", choices=label_module.BACKENDS, default="ollama",
-        help="The LLM to ask (default ollama). openrouter is a paid remote service: "
-        "it runs only when this flag names it, never from the config",
-    )
-    label_parser.add_argument("-v", "--verbose", action="count", default=0,
-                              help="Increase verbosity (-v for INFO, -vv for DEBUG)")
+    PROGNAME = "gmail-llm"
+    DESCRIPTION = "Label Gmail mail (read through lieer and notmuch) with an LLM"
 
-    review_parser = subparsers.add_parser(
-        "review-senders",
-        help="List senders not yet covered by sender_rules, as pasteable rule candidates (YAML)",
-    )
-    review_parser.add_argument(
-        "--config", "-c", type=str, default=None,
-        help="The 'label' config file, for lieer_maildir, notmuch_query and the existing "
-        "sender_rules (default: the config/ directory)",
-    )
-    review_parser.add_argument(
-        "--since", default=review_senders_module.DEFAULT_SINCE,
-        help="Read mail received since this notmuch date: 4weeks (default), 30d, 2026-12-01",
-    )
-
-    validate_parser = subparsers.add_parser(
-        "validate-config", help="Check a config file for 'label'"
-    )
-    validate_parser.add_argument(
-        "config", type=str, nargs="?",
-        help="Configuration file to validate (default: config/default.yml + config/local.yml)",
-    )
-
-    # Listed for --help only: main() hands everything after "llm-log" to
-    # llm_log.main, which has its own parser.
-    subparsers.add_parser(
-        "llm-log", help="Read the LLM interaction and error logs (gmail-llm llm-log --help)"
-    )
-
-    return parser
+    def main(self, *args: str) -> int:
+        if args:
+            print(f"gmail-llm: error: unknown command {args[0]!r}", file=sys.stderr)
+            return 2
+        if not self.nested_command:
+            self.help()
+            return 1
+        return 0
 
 
-def label(args: argparse.Namespace) -> int:
-    """'label': the notmuch path. Writes the tags; --dry-run only prints them.
+@GmailLLM.subcommand("label")
+class Label(cli.Application):
+    """Classify mail from notmuch and write the tags (notmuch tag --batch).
 
-    Returns 0 when every message got its tags, 1 when the run finished but some
+    Exits 0 when every message got its tags, 1 when the run finished but some
     messages could not be classified (left untagged for the next run). A run
     that cannot do its job (bad config, notmuch failing, too many failures in a
     row) raises a CLIError, which main() reports with exit 2.
     """
-    loaded = load_label_file(args.config)
-    failures = label_module.run(
-        loaded.pipeline, args.limit, sys.stdout, dry_run=args.dry_run, paths=loaded.paths,
-        backend=args.backend,
+
+    DESCRIPTION = "Classify mail from notmuch and write the tags (notmuch tag --batch)"
+
+    config = cli.SwitchAttr(
+        ["-c", "--config"], str, default=None,
+        help="Configuration YAML file, read alone "
+        "(default: config/default.yml + config/local.yml)",
     )
-    if failures:
-        _log.error(f"label: {failures} message(s) could not be classified")
-        return 1
-    return 0
+    dry_run = cli.Flag("--dry-run", help="Print the tag lines; write no tag")
+    limit = cli.SwitchAttr("--limit", int, default=None,
+                           help="Classify at most this many messages")
+    backend = cli.SwitchAttr(
+        "--backend", cli.Set(*label_module.BACKENDS, case_sensitive=True), default="ollama",
+        help="The LLM to ask. openrouter is a paid remote service: "
+        "it runs only when this switch names it, never from the config",
+    )
+    verbose = cli.CountOf(["-v", "--verbose"],
+                          help="Increase verbosity (-v for INFO, -vv for DEBUG)")
+
+    def main(self) -> int:
+        backend = self.backend
+        assert isinstance(backend, str)  # cli.Set is typed str | list[str]; it gives one str
+        setup_logging(self.verbose)
+        loaded = load_label_file(self.config)
+        failures = label_module.run(
+            loaded.pipeline, self.limit, sys.stdout, dry_run=self.dry_run, paths=loaded.paths,
+            backend=backend,
+        )
+        if failures:
+            _log.error(f"label: {failures} message(s) could not be classified")
+            return 1
+        return 0
 
 
-def review_senders(args: argparse.Namespace) -> int:
-    """'review-senders': the senders no sender rule covers yet, read from notmuch
-    (review_senders.py). A bad --since, a bad config or notmuch failing raises,
-    and main() reports it with exit 2."""
-    loaded = load_label_file(args.config)
-    review_senders_module.run(loaded.pipeline, args.since, sys.stdout)
-    return 0
+@GmailLLM.subcommand("review-senders")
+class ReviewSenders(cli.Application):
+    """List senders not yet covered by sender_rules, as pasteable rule candidates (YAML).
+
+    Reads notmuch (review_senders.py). A bad --since, a bad config or notmuch
+    failing raises, and main() reports it with exit 2.
+    """
+
+    DESCRIPTION = "List senders not yet covered by sender_rules, as pasteable rule candidates (YAML)"
+
+    config = cli.SwitchAttr(
+        ["-c", "--config"], str, default=None,
+        help="The 'label' config file, for lieer_maildir, notmuch_query and the existing "
+        "sender_rules (default: the config/ directory)",
+    )
+    since = cli.SwitchAttr(
+        "--since", str, default=review_senders_module.DEFAULT_SINCE,
+        help="Read mail received since this notmuch date: 4weeks, 30d, 2026-12-01",
+    )
+
+    def main(self) -> int:
+        loaded = load_label_file(self.config)
+        review_senders_module.run(loaded.pipeline, self.since, sys.stdout)
+        return 0
 
 
-def validate_config(args: argparse.Namespace) -> int:
-    """Check a config file for 'label'. Exit 0 if valid; an invalid file raises
-    misty_config.ConfigError, which main() reports with exit 2."""
-    config = load_label_file(args.config).pipeline
-    t = config.transform
-    print(f"✓ Configuration file is valid: {args.config or default_config_dir()}")
-    print("\nConfiguration summary:")
-    print(f"  lieer Maildir: {config.extract.lieer_maildir}")
-    print(f"  LLM: {t.llm_service} (model: {t.model})")
-    print(f"  Categories: {', '.join(t.categories)}")
-    print(f"  Sender rules: {len(t.sender_rules)}")
-    return 0
+@GmailLLM.subcommand("validate-config")
+class ValidateConfig(cli.Application):
+    """Check a config file for 'label'.
+
+    CONFIG is the file to check (default: config/default.yml + config/local.yml).
+    Exits 0 if valid; an invalid file raises misty_config.ConfigError, which
+    main() reports with exit 2.
+    """
+
+    DESCRIPTION = "Check a config file for 'label' (default: config/default.yml + config/local.yml)"
+
+    def main(self, config: str = "") -> int:
+        # plumbum reads the annotation as the argument's type: "" means no file.
+        pipeline = load_label_file(config or None).pipeline
+        t = pipeline.transform
+        print(f"✓ Configuration file is valid: {config or default_config_dir()}")
+        print("\nConfiguration summary:")
+        print(f"  lieer Maildir: {pipeline.extract.lieer_maildir}")
+        print(f"  LLM: {t.llm_service} (model: {t.model})")
+        print(f"  Categories: {', '.join(t.categories)}")
+        print(f"  Sender rules: {len(t.sender_rules)}")
+        return 0
 
 
-COMMANDS: Dict[str, Callable[[argparse.Namespace], int]] = {
-    "label": label,
-    "review-senders": review_senders,
-    "validate-config": validate_config,
-}
+GmailLLM.subcommand("llm-log", llm_log.LlmLog)
 
 
 def main(argv: List[str] | None = None) -> int:
-    """Entry point of gmail-llm."""
+    """Entry point of gmail-llm: runs GmailLLM and returns its exit code. A
+    CLIError or a config error is printed to stderr as exit 2."""
     argv = sys.argv[1:] if argv is None else argv
-    if argv[:1] == ["llm-log"]:
-        return _report_errors("llm-log", lambda: llm_log.main(argv[1:]))
-    parser = create_parser()
-    args = parser.parse_args(argv)
-    if args.command is None:
-        parser.print_help()
-        return 1
-    if hasattr(args, "verbose"):
-        setup_logging(args.verbose)
-    return _report_errors(args.command, lambda: COMMANDS[args.command](args))
-
-
-def _report_errors(command: str, run: Callable[[], int]) -> int:
-    """run(), with a CLIError or a config error printed to stderr as exit 2."""
+    command = argv[0] if argv else "gmail-llm"
     try:
-        return run()
+        _, code = GmailLLM.run(["gmail-llm", *argv], exit=False)
+        return code
     except (CLIError, misty_config.ConfigError) as e:
         print(f"{command}: error: {e}", file=sys.stderr)
         return 2
