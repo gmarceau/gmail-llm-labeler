@@ -171,8 +171,8 @@ class TestComputeSenderSignals:
         assert any("SRS1=" in s for s in signals)
 
     def test_null_return_path_flagged(self) -> None:
-        # <> is the null bounce sender — a strong bulk tell (automated send that
-        # expects bounces) that previously produced no signal at all.
+        # <> is the null bounce sender: a strong bulk tell (automated send that
+        # expects bounces), so it must produce a signal.
         signals = self._signals(headers={"return-path": "<>"})
         assert any("null bounce sender" in s for s in signals)
 

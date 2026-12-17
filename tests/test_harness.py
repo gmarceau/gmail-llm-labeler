@@ -143,7 +143,7 @@ def test_fake_llm_health_check_is_not_counted(fake_llm: FakeLLMServer) -> None:
 
 
 def test_real_llm_service_talks_to_fake_ollama(fake_llm: FakeLLMServer, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The existing ollama path works against the fake server unchanged."""
+    """The ollama path works against the fake server unchanged."""
     from email_labeler import ollama_backend
     from email_labeler.llm_service import LLMService
 
