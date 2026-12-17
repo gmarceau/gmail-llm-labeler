@@ -21,14 +21,19 @@ personal_domains are about (gmail.com, substack.com, linkedin.com).
 """
 
 import os
-import shutil
-import subprocess
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.message import EmailMessage
 from email.utils import format_datetime
 from pathlib import Path
 from typing import Dict, List, Mapping, Set, Tuple
+
+import pytest
+from plumbum import local
+from plumbum.commands.base import BaseCommand
+from plumbum.commands.processes import CommandNotFound
+
+from tests.helpers.env import setenv
 
 LIEER_ACCOUNT = "test.gmail"
 OTHER_MAILDIR = "linkedin"
@@ -39,9 +44,10 @@ _NOTMUCH_CANDIDATES = ("/opt/homebrew/bin/notmuch", "/usr/local/bin/notmuch", "/
 
 def notmuch_binary() -> str | None:
     """Path to notmuch, or None. Looks past a PATH that omits Homebrew."""
-    found = shutil.which("notmuch")
-    if found:
-        return found
+    try:
+        return str(local.which("notmuch"))
+    except CommandNotFound:
+        pass
     for candidate in _NOTMUCH_CANDIDATES:
         if os.access(candidate, os.X_OK):
             return candidate
@@ -214,28 +220,19 @@ class NotmuchCorpus:
         self.lieer_maildir = self.root / LIEER_ACCOUNT / "mail"
         self.other_maildir = self.root / OTHER_MAILDIR
 
-    def env(self) -> Dict[str, str]:
-        env = dict(os.environ)
-        env["NOTMUCH_CONFIG"] = str(self.config_path)
-        for var in ("NOTMUCH_DATABASE", "NOTMUCH_PROFILE"):
-            env.pop(var, None)
-        return env
-
     def run(self, *args: str, input: str | None = None) -> str:
         """Run notmuch against this database; return stdout, raise on failure."""
-        result = subprocess.run(
-            [self.binary, *args],
-            env=self.env(),
-            input=input,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if result.returncode != 0:
-            raise RuntimeError(
-                f"notmuch {' '.join(args)} failed ({result.returncode}): {result.stderr}"
-            )
-        return result.stdout
+        cmd: BaseCommand = local[self.binary][args]
+        if input is not None:
+            cmd = cmd << input
+        with local.env(NOTMUCH_CONFIG=str(self.config_path)):
+            for var in ("NOTMUCH_DATABASE", "NOTMUCH_PROFILE"):
+                if var in local.env:
+                    del local.env[var]
+            code, out, err = cmd.run(retcode=None)
+        if code != 0:
+            raise RuntimeError(f"notmuch {' '.join(args)} failed ({code}): {err}")
+        return str(out)
 
     def message_files(self, key: str) -> List[Path]:
         out = self.run("search", "--output=files", f"id:{CORPUS[key].message_id}")
@@ -294,3 +291,14 @@ def build_notmuch_corpus(
     if batch:
         db.run("tag", "--batch", input=batch)
     return db
+
+
+def point_notmuch_at(db: NotmuchCorpus, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Point the code under test at db for one test, then check it: the
+    database that notmuch opens, with the environment that code sees, is under
+    tmp_path. So the real database is never touched."""
+    setenv(monkeypatch, "NOTMUCH_CONFIG", str(db.config_path))
+    setenv(monkeypatch, "NOTMUCH_DATABASE", None)
+    setenv(monkeypatch, "NOTMUCH_PROFILE", None)
+    configured = Path(local[db.binary]("config", "get", "database.path").strip()).resolve()
+    assert configured.is_relative_to(tmp_path.resolve()), configured

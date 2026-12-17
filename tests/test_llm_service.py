@@ -17,6 +17,7 @@ from email_labeler import ollama_backend as ollama_backend_module
 from email_labeler.llm_backend import ChatMessage
 from email_labeler.llm_service import LLMCategorizationError, LLMService
 from email_labeler.ollama_backend import OllamaBackend, num_ctx
+from tests.helpers.env import set_local_env
 from tests.helpers.stub_backend import StubBackend
 
 # Test categories for all tests
@@ -571,31 +572,33 @@ class TestOllamaStructuredOutput:
 class TestResolveOllamaBinary:
     """The auto-spawn fallback must survive scheduled-run PATHs that omit Homebrew."""
 
-    def test_prefers_path_hit(self) -> None:
-        with patch("shutil.which", return_value="/custom/dir/ollama"):
-            assert ollama_backend_module._resolve_ollama_binary() == "/custom/dir/ollama"
+    @staticmethod
+    def _executable(path: Path) -> Path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("#!/bin/sh\n")
+        path.chmod(0o755)
+        return path
 
-    def test_falls_back_to_absolute_candidates_when_path_is_stripped(self, tmp_path: Path) -> None:
-        binary = tmp_path / "ollama"
-        binary.write_text("#!/bin/sh\n")
-        binary.chmod(0o755)
-        with (
-            patch("shutil.which", return_value=None),
-            patch.object(
-                ollama_backend_module, "_OLLAMA_BIN_CANDIDATES", (str(binary),)
-            ),
-        ):
-            assert ollama_backend_module._resolve_ollama_binary() == str(binary)
+    def test_prefers_path_hit(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        binary = self._executable(tmp_path / "custom" / "ollama")
+        set_local_env(monkeypatch, "PATH", str(binary.parent))
+        assert ollama_backend_module._resolve_ollama_binary() == str(binary)
 
-    def test_raises_naming_searched_locations_when_not_found(self) -> None:
-        with (
-            patch("shutil.which", return_value=None),
-            patch.object(
-                ollama_backend_module, "_OLLAMA_BIN_CANDIDATES", ("/nonexistent/ollama",)
-            ),
-        ):
-            with pytest.raises(RuntimeError) as excinfo:
-                ollama_backend_module._resolve_ollama_binary()
+    def test_falls_back_to_absolute_candidates_when_path_is_stripped(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        binary = self._executable(tmp_path / "ollama")
+        set_local_env(monkeypatch, "PATH", str(tmp_path / "empty"))
+        monkeypatch.setattr(ollama_backend_module, "_OLLAMA_BIN_CANDIDATES", (str(binary),))
+        assert ollama_backend_module._resolve_ollama_binary() == str(binary)
+
+    def test_raises_naming_searched_locations_when_not_found(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        set_local_env(monkeypatch, "PATH", str(tmp_path / "empty"))
+        monkeypatch.setattr(ollama_backend_module, "_OLLAMA_BIN_CANDIDATES", ("/nonexistent/ollama",))
+        with pytest.raises(RuntimeError) as excinfo:
+            ollama_backend_module._resolve_ollama_binary()
         assert "/nonexistent/ollama" in str(excinfo.value)
         assert "ollama binary not found" in str(excinfo.value)
 

@@ -413,7 +413,7 @@ def test_every_bad_sender_rule_is_listed(tmp_path: Path) -> None:
     assert "b.com: spam" in str(e.value)
 
 
-@pytest.mark.parametrize("bad", ["/opt/mail/x.gmail/mail", "../x.gmail/mail", 'x"y', ""])
+@pytest.mark.parametrize("bad", ["/opt/mail/x.gmail/mail", "../x.gmail/mail", "x/../../y", ".", 'x"y', ""])
 def test_bad_lieer_maildir_fails_each_way(tmp_path: Path, bad: str) -> None:
     data = minimal()
     data["pipeline"]["extract"]["lieer_maildir"] = bad

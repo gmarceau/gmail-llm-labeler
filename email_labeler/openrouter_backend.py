@@ -16,11 +16,11 @@ default and that spends max_tokens. No app-attribution headers
 (HTTP-Referer, X-Title).
 """
 
-from pathlib import Path
 from typing import Sequence
 
 from openai import OpenAI
 from openai.types.shared_params import ResponseFormatJSONSchema
+from plumbum import local
 
 from .llm_backend import ChatMessage, category_schema
 
@@ -48,8 +48,9 @@ class OpenRouterKeyError(RuntimeError):
 
 
 def read_key(key_file: str) -> str:
-    """The key in key_file (~ expanded), stripped of surrounding whitespace."""
-    path = Path(key_file).expanduser()
+    """The key in key_file (~ expanded; relative to the working directory),
+    stripped of surrounding whitespace."""
+    path = local.path(key_file)
     try:
         key = path.read_text().strip()
     except OSError as e:

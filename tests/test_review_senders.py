@@ -25,6 +25,7 @@ from tests.helpers.corpus import (
     NotmuchCorpus,
     build_notmuch_corpus,
     notmuch_binary,
+    point_notmuch_at,
 )
 
 GOLDEN_OUTPUT = Path(__file__).parent / "golden" / "review_senders.yaml"
@@ -101,7 +102,7 @@ def review_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ReviewDb:
             for i, m in enumerate(messages)
         }
         db = build_notmuch_corpus(tmp_path, binary, corpus)
-        _point_notmuch_at(db, tmp_path, monkeypatch)
+        point_notmuch_at(db, tmp_path, monkeypatch)
         config = tmp_path / "config.yaml"
         config.write_text(yaml.safe_dump({"pipeline": {
             "extract": {"lieer_maildir": f"{LIEER_ACCOUNT}/mail"},
@@ -115,14 +116,6 @@ def review_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ReviewDb:
         return config
 
     return build
-
-
-def _point_notmuch_at(db: NotmuchCorpus, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("NOTMUCH_CONFIG", str(db.config_path))
-    monkeypatch.delenv("NOTMUCH_DATABASE", raising=False)
-    monkeypatch.delenv("NOTMUCH_PROFILE", raising=False)
-    configured = Path(db.run("config", "get", "database.path").strip()).resolve()
-    assert configured.is_relative_to(tmp_path.resolve()), configured
 
 
 def review(

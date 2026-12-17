@@ -1,13 +1,12 @@
 """The ollama backend: the local ollama server's native /api/chat over httpx."""
 
 import logging
-import os
-import shutil
 import time
 from typing import Sequence
 
 import httpx
 from plumbum import local
+from plumbum.commands.processes import CommandNotFound
 
 from .llm_backend import ChatMessage, category_schema
 
@@ -46,11 +45,12 @@ def _resolve_ollama_binary() -> str:
     Raises RuntimeError naming the searched locations when nothing is found,
     so the error says "ollama binary not found" instead of a bare CommandNotFound.
     """
-    found = shutil.which("ollama")
-    if found:
-        return found
+    try:
+        return str(local.which("ollama"))
+    except CommandNotFound:
+        pass
     for candidate in _OLLAMA_BIN_CANDIDATES:
-        if os.access(candidate, os.X_OK):
+        if local.path(candidate).access("x"):
             return candidate
     raise RuntimeError(
         "ollama binary not found: not on PATH and none of "

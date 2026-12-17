@@ -16,6 +16,7 @@ import pytest
 from email_labeler.notmuch_mail import NotmuchError, apply
 from email_labeler.tag_lines import TAB_TAGS
 from tests.helpers.corpus import CORPUS, NotmuchCorpus
+from tests.helpers.env import set_local_env
 from tests.helpers.fake_llm import FakeLLMServer
 from tests.helpers.golden import GOLDEN_FILE
 from tests.test_label_dry_run import GOLDEN_DRY_RUN, run_cli, run_cli_err
@@ -98,7 +99,7 @@ def test_label_stops_when_notmuch_tag_fails_and_marks_nothing_done(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     before = notmuch_db.run("dump")
-    monkeypatch.setenv("PATH", str(_fake_notmuch(tmp_path, notmuch_db.binary, fail_on="tag")))
+    set_local_env(monkeypatch, "PATH", str(_fake_notmuch(tmp_path, notmuch_db.binary, fail_on="tag")))
 
     code, _, err = run_cli_err(monkeypatch, capsys, "label", "--config", str(config_file))
     assert code == 2
@@ -121,7 +122,7 @@ def test_apply_nothing_runs_nothing(
 ) -> None:
     empty = tmp_path / "empty-bin"
     empty.mkdir()
-    monkeypatch.setenv("PATH", str(empty))
+    set_local_env(monkeypatch, "PATH", str(empty))
     apply([])  # no notmuch needed, no error
 
 
@@ -130,7 +131,7 @@ def test_apply_notmuch_missing_is_a_clear_error(
 ) -> None:
     empty = tmp_path / "empty-bin"
     empty.mkdir()
-    monkeypatch.setenv("PATH", str(empty))
+    set_local_env(monkeypatch, "PATH", str(empty))
     with pytest.raises(NotmuchError, match="notmuch not found"):
         apply([f"+main -- id:{CORPUS['personal'].message_id}"])
 
@@ -139,7 +140,7 @@ def test_apply_nonzero_exit_is_a_clear_error(
     notmuch_db: NotmuchCorpus, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     before = notmuch_db.run("dump")
-    monkeypatch.setenv("PATH", str(_fake_notmuch(tmp_path, notmuch_db.binary, fail_on="tag")))
+    set_local_env(monkeypatch, "PATH", str(_fake_notmuch(tmp_path, notmuch_db.binary, fail_on="tag")))
     with pytest.raises(NotmuchError, match=r"exit 3.*database is locked"):
         apply([f"+main -- id:{CORPUS['personal'].message_id}"])
     assert notmuch_db.run("dump") == before

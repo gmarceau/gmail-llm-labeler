@@ -29,10 +29,9 @@ import sys
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
-from pathlib import Path
 from typing import Any, Callable, Dict, List
 
-from plumbum import cli
+from plumbum import cli, local
 
 from .label import ERROR_LOG_NAME, LLM_LOG_NAME, log_path
 from .label_config import load_label_file
@@ -129,7 +128,7 @@ def _record_time(raw: Dict[str, Any]) -> datetime:
 
 def load_records(path: str) -> List[Record]:
     """Parse a concatenated-JSON log file into records, oldest first."""
-    file = Path(path)
+    file = local.path(path)
     if not file.exists():
         raise SystemExit(f"error: log file not found: {path}")
     text = file.read_text()

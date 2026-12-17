@@ -14,6 +14,7 @@ import pytest
 from email_labeler.label_config import DEFAULT_NOTMUCH_QUERY
 from email_labeler.notmuch_mail import NotmuchError, search
 from tests.helpers.corpus import CORPUS, LIEER_ACCOUNT, NotmuchCorpus
+from tests.helpers.env import set_local_env
 
 LIEER = f"{LIEER_ACCOUNT}/mail"
 DEFAULT_QUERY = DEFAULT_NOTMUCH_QUERY
@@ -146,6 +147,20 @@ def test_bad_limit_or_empty_query_is_refused(notmuch_db: NotmuchCorpus) -> None:
         search("  ", None, LIEER)
 
 
+def test_relative_database_path_is_read_from_home(
+    notmuch_db: NotmuchCorpus, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """notmuch reads a relative database.path from $HOME; so does search."""
+    config = notmuch_db.config_path.read_text()
+    relative = notmuch_db.root.relative_to(tmp_path)
+    notmuch_db.config_path.write_text(config.replace(f"path={notmuch_db.root}\n", f"path={relative}\n"))
+    set_local_env(monkeypatch, "HOME", str(tmp_path))
+    records = search("*", None, LIEER)
+    assert records
+    for r in records:
+        assert Path(r["path"]).is_relative_to(notmuch_db.lieer_maildir)
+
+
 # ------------------------------------------------ faked: missing, failing
 
 
@@ -154,7 +169,7 @@ def test_notmuch_missing_is_a_clear_error(
 ) -> None:
     empty = tmp_path / "empty-bin"
     empty.mkdir()
-    monkeypatch.setenv("PATH", str(empty))
+    set_local_env(monkeypatch, "PATH", str(empty))
     with pytest.raises(NotmuchError, match="notmuch not found"):
         search("*", None, LIEER)
 
@@ -167,6 +182,6 @@ def test_notmuch_nonzero_exit_is_a_clear_error(
     fake = bin_dir / "notmuch"
     fake.write_text("#!/bin/sh\necho 'database is locked' >&2\nexit 3\n")
     fake.chmod(0o755)
-    monkeypatch.setenv("PATH", str(bin_dir))
+    set_local_env(monkeypatch, "PATH", str(bin_dir))
     with pytest.raises(NotmuchError, match=r"exit 3.*database is locked"):
         search("*", None, LIEER)

@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List
 
 import pytest
+from plumbum import local
 
 import email_labeler.ollama_backend as ollama_backend_module
 from email_labeler.llm_service import (
@@ -45,6 +46,7 @@ from email_labeler.llm_service import (
 )
 from email_labeler.openrouter_backend import OpenRouterBackend
 from tests.helpers import DUMMY_KEY
+from tests.helpers.env import set_local_env
 from tests.helpers.fake_llm import OLLAMA_CHAT, OPENAI_CHAT, FakeLLMServer, FakeReply
 
 CATEGORIES = ["main", "newsletter", "transaction"]
@@ -277,7 +279,8 @@ def _free_port() -> int:
 
 class _FakeOllamaBinary:
     """Stands in for plumbum's local: local[binary].popen(["serve"]) starts a
-    FakeLLMServer on the port the service expects, as 'ollama serve' would."""
+    FakeLLMServer on the port the service expects, as 'ollama serve' would.
+    Everything else (local.which, local.path, local.env) is the real local."""
 
     def __init__(self, port: int) -> None:
         self.port = port
@@ -287,6 +290,9 @@ class _FakeOllamaBinary:
     def __getitem__(self, binary: str) -> "_FakeOllamaBinary":
         self.spawned.append({"binary": binary})
         return self
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(local, name)
 
     def popen(self, args: List[str]) -> None:
         self.spawned[-1]["args"] = args
@@ -328,7 +334,7 @@ class TestOllamaWire:
         fake_binary.parent.mkdir()
         fake_binary.write_text("#!/bin/sh\n")
         fake_binary.chmod(0o755)
-        monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+        set_local_env(monkeypatch, "PATH", str(tmp_path / "empty"))
         monkeypatch.setattr(
             ollama_backend_module, "_OLLAMA_BIN_CANDIDATES", ("/nonexistent/ollama", str(fake_binary))
         )
@@ -355,7 +361,7 @@ class TestOllamaWire:
     def test_no_binary_anywhere_raises(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+        set_local_env(monkeypatch, "PATH", str(tmp_path / "empty"))
         monkeypatch.setattr(ollama_backend_module, "_OLLAMA_BIN_CANDIDATES", ("/nonexistent/ollama",))
         monkeypatch.setattr(ollama_backend_module, "OLLAMA_BASE_URL", f"http://127.0.0.1:{_free_port()}/v1")
         svc = LLMService(
@@ -500,7 +506,7 @@ class TestOpenRouterWire:
     def test_key_file_path_expands_home(
         self, fake_llm: FakeLLMServer, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        monkeypatch.setenv("HOME", str(tmp_path))
+        set_local_env(monkeypatch, "HOME", str(tmp_path))
         (tmp_path / "k.key").write_text(DUMMY_KEY)
         backend = OpenRouterBackend(
             model="m", key_file="~/k.key", temperature=0.0, timeout=5, base_url=fake_llm.openai_base_url

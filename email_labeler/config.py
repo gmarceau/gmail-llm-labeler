@@ -5,9 +5,10 @@ misty-config); nothing here reads an environment variable or a .env file.
 """
 
 import os
-from pathlib import Path
 
 import misty_config
+from plumbum import local
+from plumbum.path import LocalPath
 
 from .errors import CLIError
 
@@ -19,34 +20,32 @@ class ConfigError(CLIError, misty_config.ConfigError, ValueError):
     raises. A CLIError, so the entry point exits 2 on it."""
 
 
-def get_default_data_dir() -> Path:
+def get_default_data_dir() -> LocalPath:
     """Get platform-appropriate default data directory.
 
     Returns:
         Path to default data directory:
         - Linux/Mac: ~/.local/share/gmail-llm-labeler/
         - Windows: %LOCALAPPDATA%/gmail-llm-labeler/
-        - Fallback: ./data/
+        - Fallback: ./data/ (under the working directory)
     """
     if os.name == "posix":  # Unix-like systems
-        base = Path.home() / ".local" / "share" / "gmail-llm-labeler"
+        base = local.path("~", ".local", "share", "gmail-llm-labeler")
     elif os.name == "nt":  # Windows
-        base = (
-            Path(os.getenv("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "gmail-llm-labeler"
-        )
+        base = local.path(local.env.get("LOCALAPPDATA", "~/AppData/Local"), "gmail-llm-labeler")
     else:
-        base = Path("./data")
+        base = local.path("data")
 
     return base
 
 
-def get_default_log_dir() -> Path:
+def get_default_log_dir() -> LocalPath:
     """Get platform-appropriate default log directory.
 
     Returns:
         Path to default log directory:
         - Linux/Mac: ~/.local/share/gmail-llm-labeler/logs/
         - Windows: %LOCALAPPDATA%/gmail-llm-labeler/logs/
-        - Fallback: ./logs/
+        - Fallback: ./data/logs/ (under the working directory)
     """
     return get_default_data_dir() / "logs"

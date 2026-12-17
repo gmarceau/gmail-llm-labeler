@@ -110,7 +110,7 @@ ERROR_LOG_NAME = "categorization_errors.log"
 def log_path(value: str | None, default_name: str) -> str:
     """A log path from the paths: block, absolute. Unset, it is default_name
     in the default log directory; no env var is read."""
-    path = local.path(value) if value else local.path(str(get_default_log_dir())) / default_name
+    path = local.path(value) if value else get_default_log_dir() / default_name
     return str(path)
 
 

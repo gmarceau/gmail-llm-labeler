@@ -7,7 +7,12 @@ from unittest.mock import patch
 import pytest
 
 from tests.helpers import DUMMY_KEY, live_data_guard, network_guard
-from tests.helpers.corpus import NotmuchCorpus, build_notmuch_corpus, notmuch_binary
+from tests.helpers.corpus import (
+    NotmuchCorpus,
+    build_notmuch_corpus,
+    notmuch_binary,
+    point_notmuch_at,
+)
 from tests.helpers.fake_llm import FakeLLMServer
 
 # Refuse, for the whole run, any open of a file under the live data dir
@@ -83,18 +88,13 @@ def notmuch_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> NotmuchCorpus
 
     NOTMUCH_CONFIG points at its config in tmp_path for the whole test, so
     code under test that shells out to notmuch sees this database and never
-    the real one.
+    the real one: in os.environ and in plumbum's local.env (tests/helpers/env.py).
     """
     binary = notmuch_binary()
     if binary is None:
         pytest.skip("notmuch binary not found")
     db = build_notmuch_corpus(tmp_path, binary)
-    monkeypatch.setenv("NOTMUCH_CONFIG", str(db.config_path))
-    monkeypatch.delenv("NOTMUCH_DATABASE", raising=False)
-    monkeypatch.delenv("NOTMUCH_PROFILE", raising=False)
-    # A second check: the database that notmuch opens is ours.
-    configured = Path(db.run("config", "get", "database.path").strip()).resolve()
-    assert configured.is_relative_to(tmp_path.resolve()), configured
+    point_notmuch_at(db, tmp_path, monkeypatch)
     return db
 
 

@@ -7,11 +7,11 @@ in a failing build's output (alphabetical order puts them early enough).
 
 import json
 import socket
-import subprocess
 from pathlib import Path
 
 import httpx
 import pytest
+from plumbum import local
 
 from tests.helpers.corpus import CORPUS, LIEER_ACCOUNT, NotmuchCorpus
 from tests.helpers.fake_llm import FakeLLMServer, FakeReply
@@ -31,6 +31,14 @@ def test_notmuch_db_lives_under_tmp_path(notmuch_db: NotmuchCorpus, tmp_path: Pa
     assert configured.resolve().is_relative_to(tmp_path.resolve())
     assert notmuch_db.root.resolve().is_relative_to(tmp_path.resolve())
     assert (notmuch_db.root / ".notmuch").is_dir()
+
+
+@pytest.mark.notmuch
+def test_code_under_test_sees_the_throwaway_config(notmuch_db: NotmuchCorpus) -> None:
+    """The code runs notmuch through plumbum, whose local.env is a copy of the
+    environment: the fixture must point that copy at the throwaway database too."""
+    assert local.env["NOTMUCH_CONFIG"] == str(notmuch_db.config_path)
+    assert "NOTMUCH_DATABASE" not in local.env and "NOTMUCH_PROFILE" not in local.env
 
 
 @pytest.mark.notmuch
@@ -186,8 +194,8 @@ def test_guard_allows_localhost(fake_llm: FakeLLMServer) -> None:
 
 
 def test_guard_does_not_block_subprocesses() -> None:
-    """The guard is in-process only; it must not break plain subprocess use."""
-    assert subprocess.run(["true"]).returncode == 0
+    """The guard is in-process only; it must not break running a command."""
+    assert local["true"].run(retcode=None)[0] == 0
 
 
 # ---------------------------------------------------------------- dummy key

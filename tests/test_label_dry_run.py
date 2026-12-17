@@ -22,6 +22,7 @@ import yaml
 from email_labeler import cli
 from email_labeler.tag_lines import TagDecision, render
 from tests.helpers.corpus import CORPUS, NotmuchCorpus
+from tests.helpers.env import set_local_env
 from tests.helpers.fake_llm import FakeLLMServer
 from tests.helpers.golden import GOLDEN_FILE
 
@@ -145,7 +146,7 @@ def test_label_without_notmuch_exits_2(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.setenv("PATH", "/nonexistent")
+    set_local_env(monkeypatch, "PATH", "/nonexistent")
     code, out, err = run_cli_err(
         monkeypatch, capsys, "label", "--config", str(config_file), "--dry-run"
     )

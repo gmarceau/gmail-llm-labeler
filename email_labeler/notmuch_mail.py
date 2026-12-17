@@ -9,13 +9,15 @@ Messages are identified by their notmuch message id, not by a Gmail id taken
 from the file name.
 """
 
-import shutil
-import subprocess
 from email import policy
 from email.message import EmailMessage
 from email.parser import BytesParser
-from pathlib import Path, PurePosixPath
 from typing import Any, Dict, Iterable, List
+
+from plumbum import local
+from plumbum.commands.base import BaseCommand
+from plumbum.commands.processes import CommandNotFound
+from plumbum.path import LocalPath
 
 from .errors import CLIError
 from .headers import CLASSIFICATION_HEADER_NAMES
@@ -28,23 +30,28 @@ class NotmuchError(CLIError, RuntimeError):
 
 
 def check_lieer_maildir(value: str) -> str:
-    """Return value if it is a usable lieer Maildir path, else raise ValueError.
+    """Return value, normalized, if it is a usable lieer Maildir path, else
+    raise ValueError.
 
     The path is relative to notmuch's database.path (e.g. "me.gmail/mail"). It
-    goes inside a quoted path: term, so it may not hold quotes or globs.
+    goes inside a quoted path: term, so it may not hold quotes or globs. It is
+    joined to a base folder and taken relative to it again: a value that climbs
+    out of the base keeps a "..", one that names the base itself is empty.
     """
-    path = PurePosixPath(value)
+    base = local.cwd
+    relative = local.path(base, value).relative_to(base)
     if (
         not value
-        or path.is_absolute()
-        or ".." in path.parts
+        or value.startswith("/")
+        or not relative.parts
+        or ".." in relative.parts
         or any(c in value for c in '"*?[]\n')
     ):
         raise ValueError(
             f"lieer_maildir must be a plain path relative to notmuch's database.path, "
             f"like 'me.gmail/mail'; got {value!r}"
         )
-    return str(path)
+    return str(relative)
 
 
 def search(query: str, limit: int | None, lieer_maildir: str) -> List[Record]:
@@ -67,9 +74,9 @@ def search(query: str, limit: int | None, lieer_maildir: str) -> List[Record]:
     if limit is not None and limit < 1:
         raise ValueError(f"limit must be a positive number or None; got {limit}")
 
-    root = Path(_notmuch("config", "get", "database.path").strip())
-    if not root.is_absolute():  # notmuch reads a relative database.path from $HOME
-        root = Path.home() / root
+    # notmuch reads a relative database.path from $HOME; joined after "~", an
+    # absolute one replaces it.
+    root = local.path("~", _notmuch("config", "get", "database.path").strip())
     lieer_dir = root / lieer_maildir
     scope = f'path:"{lieer_maildir}/**"'
     # notmuch reads "*" as "all mail" only when it is the whole query.
@@ -96,9 +103,9 @@ def apply(lines: Iterable[str]) -> None:
         _notmuch("tag", "--batch", input=batch)
 
 
-def _lieer_file(message_id: str, lieer_dir: Path) -> Path:
+def _lieer_file(message_id: str, lieer_dir: LocalPath) -> LocalPath:
     out = _notmuch("search", "--output=files", "--format=text0", "--", _id_term(message_id))
-    files = sorted(Path(f) for f in _split0(out))
+    files = sorted(local.path(f) for f in _split0(out))
     inside = [f for f in files if f.is_relative_to(lieer_dir)]
     if not inside:
         raise NotmuchError(
@@ -107,10 +114,9 @@ def _lieer_file(message_id: str, lieer_dir: Path) -> Path:
     return inside[0]
 
 
-def _read(message_id: str, path: Path) -> Record:
+def _read(message_id: str, path: LocalPath) -> Record:
     try:
-        with open(path, "rb") as f:
-            msg = BytesParser(policy=policy.default).parse(f)
+        msg = BytesParser(policy=policy.default).parsebytes(path.read_bytes())
         assert isinstance(msg, EmailMessage)
         headers = {
             name: str(msg[name]) for name in CLASSIFICATION_HEADER_NAMES if msg[name] is not None
@@ -153,15 +159,13 @@ def _split0(out: str) -> List[str]:
 
 
 def _notmuch(*args: str, input: str | None = None) -> str:
-    binary = shutil.which("notmuch")
-    if binary is None:
-        raise NotmuchError("notmuch not found on PATH")
-    result = subprocess.run(
-        [binary, *args], input=input, capture_output=True, text=True, check=False
-    )
-    if result.returncode != 0:
-        raise NotmuchError(
-            f"notmuch {' '.join(args)} failed (exit {result.returncode}): "
-            f"{result.stderr.strip()}"
-        )
-    return result.stdout
+    try:
+        cmd: BaseCommand = local["notmuch"][args]
+    except CommandNotFound:
+        raise NotmuchError("notmuch not found on PATH") from None
+    if input is not None:
+        cmd = cmd << input
+    code, out, err = cmd.run(retcode=None)
+    if code != 0:
+        raise NotmuchError(f"notmuch {' '.join(args)} failed (exit {code}): {err.strip()}")
+    return str(out)
