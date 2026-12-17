@@ -11,11 +11,15 @@ from pathlib import Path
 import pydash
 import yaml
 
-from ..config import PathConfig
+from .. import label as label_module
+from ..config import ConfigError, PathConfig
 from ..database import EmailDatabase
 from ..gmail_utils import extract_address, extract_domain
+from ..notmuch_mail import NotmuchError
 from .config import PipelineConfig
 from .orchestrator import EmailPipeline
+
+_log = logging.getLogger(__name__)
 
 # Backward-compatible alias; extract_domain now lives in gmail_utils to avoid an
 # import cycle (transform_stage needs it too, and it must not import from cli).
@@ -159,6 +163,18 @@ Examples:
     )
 
     # Review senders command
+    # label (the notmuch path, bead gmail-llm-labeler-cdj.4)
+    label_parser = subparsers.add_parser(
+        "label", help="Classify mail from notmuch; --dry-run prints notmuch tag --batch lines"
+    )
+    label_parser.add_argument("--config", "-c", type=str, required=True,
+                              help="Path to configuration YAML file")
+    label_parser.add_argument("--dry-run", action="store_true",
+                              help="Print the tag lines; write no tag (required for now)")
+    label_parser.add_argument("--limit", type=int, help="Classify at most this many messages")
+    label_parser.add_argument("-v", "--verbose", action="count", default=0,
+                              help="Increase verbosity (-v for INFO, -vv for DEBUG)")
+
     review_parser = subparsers.add_parser(
         "review-senders",
         help="List senders not yet covered by sender_rules, as pasteable rule candidates (YAML)",
@@ -365,6 +381,23 @@ def show_metrics(args):
         return 1
 
 
+def label(args):
+    """'label': the notmuch path. Only --dry-run exists in this slice."""
+    if not args.dry_run:
+        _log.error("label writes tags only in a later slice; run it with --dry-run")
+        return 2
+    try:
+        config = PipelineConfig.from_yaml(args.config)
+        failures = label_module.dry_run(config, args.limit, sys.stdout)
+    except (ConfigError, NotmuchError, ValueError) as e:
+        _log.error(f"label: {e}")
+        return 1
+    if failures:
+        _log.error(f"label: {failures} message(s) could not be classified")
+        return 1
+    return 0
+
+
 def review_senders(args):
     """List senders not yet covered by sender_rules, as pasteable rule candidates (YAML).
 
@@ -485,6 +518,8 @@ def main():
         return validate_config(args)
     elif args.command == "show-metrics":
         return show_metrics(args)
+    elif args.command == "label":
+        return label(args)
     elif args.command == "review-senders":
         return review_senders(args)
     else:
