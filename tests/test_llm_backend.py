@@ -15,6 +15,7 @@ import pytest
 from email_labeler.llm_backend import ChatMessage, LLMBackend
 from email_labeler.llm_service import LLMCategorizationError, LLMService
 from email_labeler.ollama_backend import OllamaBackend
+from email_labeler.openrouter_backend import OPENROUTER_BASE_URL, OpenRouterBackend
 
 CATEGORIES = ["main", "newsletter", "transaction"]
 
@@ -44,9 +45,18 @@ def _service(backend: LLMBackend, tmp_path: Path, **kwargs: object) -> LLMServic
     )
 
 
-def test_stub_and_ollama_satisfy_the_protocol() -> None:
+def test_stub_ollama_and_openrouter_satisfy_the_protocol() -> None:
     assert isinstance(StubBackend("{}"), LLMBackend)
     assert isinstance(OllamaBackend(model="m", temperature=0.0, timeout=5), LLMBackend)
+    assert isinstance(
+        OpenRouterBackend(model="m", key_file="/nonexistent", temperature=0.0, timeout=5), LLMBackend
+    )
+
+
+def test_openrouter_talks_to_openrouter_by_default() -> None:
+    assert OPENROUTER_BASE_URL == "https://openrouter.ai/api/v1"
+    backend = OpenRouterBackend(model="m", key_file="/nonexistent", temperature=0.0, timeout=5)
+    assert backend.base_url == OPENROUTER_BASE_URL
 
 
 def test_backend_gets_rendered_messages_and_categories(tmp_path: Path) -> None:

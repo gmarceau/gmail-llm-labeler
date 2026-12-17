@@ -4,7 +4,7 @@ Runs a stdlib ThreadingHTTPServer on 127.0.0.1 with a free port, in a
 background thread. It speaks two routes:
 
 - POST /api/chat             ollama's native chat API (what llm_service calls)
-- POST /v1/chat/completions  the OpenAI-compatible API (OpenRouter, later)
+- POST /v1/chat/completions  the OpenAI-compatible API (what openrouter_backend calls)
 
 GET on any path answers 200 "Ollama is running", like ollama's health check.
 Health checks are not counted as requests.
@@ -62,7 +62,7 @@ class FakeLLMServer:
     def __init__(self, port: int = 0) -> None:
         """port 0 takes a free port; a fixed port lets a test start the server
         where a client already expects it (the ollama ensure-running test)."""
-        self.requests: List[Dict[str, Any]] = []  # {"path": str, "json": Any}, chat routes only
+        self.requests: List[Dict[str, Any]] = []  # {"path", "json", "headers"}, chat routes only
         self.health_checks = 0
         self.unscripted = 0
         self._answers: List[Answer] = []
@@ -113,9 +113,10 @@ class FakeLLMServer:
 
     # ------------------------------------------------------------ serving
 
-    def _next_answer(self, path: str, body: Any) -> Optional[FakeReply]:
+    def _next_answer(self, path: str, body: Any, headers: Dict[str, str]) -> Optional[FakeReply]:
         with self._lock:
-            self.requests.append({"path": path, "json": body})
+            # Header names lowercased, so tests need not know the client's casing.
+            self.requests.append({"path": path, "json": body, "headers": headers})
             if self._answers:
                 answer = self._answers.pop(0)
             elif self._answer_by is not None:
@@ -158,7 +159,9 @@ class FakeLLMServer:
                 if self.path not in (OLLAMA_CHAT, OPENAI_CHAT):
                     self._send(404, {"error": f"fake LLM: no route {self.path}"})
                     return
-                reply = fake._next_answer(self.path, body)
+                reply = fake._next_answer(
+                    self.path, body, {k.lower(): v for k, v in self.headers.items()}
+                )
                 if reply is None:
                     self._send(500, {"error": "fake LLM: no scripted answer for this request"})
                     return

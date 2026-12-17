@@ -11,14 +11,18 @@ over real HTTP. One parametrized set runs against every backend:
 - the API key never appears in a log record, printed output, an exception's
   text or the LLM log files.
 
-Only ollama is in BACKENDS for now. openrouter joins in step 3c
-(gmail-llm-labeler-9fs.3.3). Ollama has no key, so for it the key test only
-proves that nothing picks up the key file. It starts to matter with openrouter.
+BACKENDS holds ollama and openrouter (step 3c, gmail-llm-labeler-9fs.3.3).
+Ollama has no key, so for it the key test only proves that nothing picks up
+the key file; for openrouter the key goes out on every request and must show
+up nowhere else.
 
 TestOllamaWire pins what is particular to ollama, over the wire: the health
 check and the start of 'ollama serve' when it is down, the PATH fallback for
 the binary, the num_ctx ladder, the structured-output schema, the gpt-oss
-system prompt. The unit tests in test_llm_service.py cover the same with
+system prompt. TestOpenRouterWire pins what is particular to openrouter: the
+OpenAI-compatible route, the key read from its file at each call, no
+attribution headers, no response_format (the parse path), no retries. The
+unit tests in test_llm_service.py cover the same with
 mocks. When the backend interface was extracted (step 3b) these tests kept
 their assertions; only the patch targets moved from llm_service to
 ollama_backend, where the ollama code now lives.
@@ -39,8 +43,9 @@ from email_labeler.llm_service import (
     LLMCategorizationError,
     LLMService,
 )
+from email_labeler.openrouter_backend import OpenRouterBackend
 from tests.helpers import DUMMY_KEY
-from tests.helpers.fake_llm import OLLAMA_CHAT, FakeLLMServer, FakeReply
+from tests.helpers.fake_llm import OLLAMA_CHAT, OPENAI_CHAT, FakeLLMServer, FakeReply
 
 CATEGORIES = ["main", "newsletter", "transaction"]
 EMAIL = "Subject: Your weekly digest\nFrom: news@example.com\n\nThis week in widgets."
@@ -82,7 +87,35 @@ def _make_ollama(
     )
 
 
-BACKENDS = [Backend(name="ollama", chat_path=OLLAMA_CHAT, make=_make_ollama)]
+def _make_openrouter(
+    fake: FakeLLMServer,
+    monkeypatch: pytest.MonkeyPatch,
+    key_file: Path,
+    tmp_path: Path,
+    model: str,
+    timeout: int,
+) -> LLMService:
+    del monkeypatch
+    backend = OpenRouterBackend(
+        model=model,
+        key_file=str(key_file),
+        temperature=0.0,
+        timeout=timeout,
+        base_url=fake.openai_base_url,
+    )
+    return LLMService(
+        categories=list(CATEGORIES),
+        backend=backend,
+        timeout=timeout,
+        llm_log_file=str(tmp_path / "llm_interactions.json"),
+        error_log_file=str(tmp_path / "categorization_errors.log"),
+    )
+
+
+BACKENDS = [
+    Backend(name="ollama", chat_path=OLLAMA_CHAT, make=_make_ollama),
+    Backend(name="openrouter", chat_path=OPENAI_CHAT, make=_make_openrouter),
+]
 
 
 @pytest.fixture(params=BACKENDS, ids=[b.name for b in BACKENDS])
@@ -401,3 +434,117 @@ class TestOllamaWire:
             svc.categorize_email(EMAIL)
         assert '"service": "ollama"' in (tmp_path / "llm_interactions.json").read_text()
         assert "Unparseable" in (tmp_path / "categorization_errors.log").read_text()
+
+
+# --------------------------------------------------- openrouter, over the wire
+
+
+class TestOpenRouterWire:
+    @pytest.fixture
+    def service(
+        self, fake_llm: FakeLLMServer, monkeypatch: pytest.MonkeyPatch, dummy_key_file: Path, tmp_path: Path
+    ) -> Callable[..., LLMService]:
+        def make(model: str = "fake-model", timeout: int = 5, key_file: Optional[Path] = None) -> LLMService:
+            return _make_openrouter(
+                fake_llm, monkeypatch, key_file or dummy_key_file, tmp_path, model, timeout
+            )
+
+        return make
+
+    def test_key_from_the_file_goes_out_as_bearer(
+        self, service: Callable[..., LLMService], fake_llm: FakeLLMServer
+    ) -> None:
+        fake_llm.script(["main"])
+        service().categorize_email(EMAIL)
+        assert fake_llm.requests[0]["headers"]["authorization"] == f"Bearer {DUMMY_KEY}"
+
+    def test_key_is_read_at_each_call(
+        self, service: Callable[..., LLMService], fake_llm: FakeLLMServer, tmp_path: Path
+    ) -> None:
+        """No file at construction is fine; the key is read when a request goes
+        out, so a key written (or rotated) later is the one that is sent."""
+        key_file = tmp_path / "later.key"
+        svc = service(key_file=key_file)
+        key_file.write_text("sk-or-v1-first\n")
+        fake_llm.script(["main", "main"])
+        svc.categorize_email(EMAIL)
+        key_file.write_text("sk-or-v1-second\n")
+        svc.categorize_email(EMAIL)
+        assert [r["headers"]["authorization"] for r in fake_llm.requests] == [
+            "Bearer sk-or-v1-first",
+            "Bearer sk-or-v1-second",
+        ]
+
+    def test_missing_key_file_raises_naming_the_file_and_sends_nothing(
+        self, service: Callable[..., LLMService], fake_llm: FakeLLMServer, tmp_path: Path
+    ) -> None:
+        missing = tmp_path / "nope.key"
+        with pytest.raises(LLMCategorizationError, match="nope.key"):
+            service(key_file=missing).categorize_email(EMAIL)
+        assert fake_llm.request_count == 0
+
+    def test_empty_key_file_raises(
+        self, service: Callable[..., LLMService], fake_llm: FakeLLMServer, tmp_path: Path
+    ) -> None:
+        empty = tmp_path / "empty.key"
+        empty.write_text("\n")
+        with pytest.raises(LLMCategorizationError, match="empty"):
+            service(key_file=empty).categorize_email(EMAIL)
+        assert fake_llm.request_count == 0
+
+    def test_key_file_path_expands_home(
+        self, fake_llm: FakeLLMServer, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        monkeypatch.setenv("HOME", str(tmp_path))
+        (tmp_path / "k.key").write_text(DUMMY_KEY)
+        backend = OpenRouterBackend(
+            model="m", key_file="~/k.key", temperature=0.0, timeout=5, base_url=fake_llm.openai_base_url
+        )
+        fake_llm.script(["main"])
+        backend.complete([{"role": "user", "content": "hi"}], CATEGORIES)
+        assert fake_llm.requests[0]["headers"]["authorization"] == f"Bearer {DUMMY_KEY}"
+
+    def test_request_body_is_the_parse_path(
+        self, service: Callable[..., LLMService], fake_llm: FakeLLMServer
+    ) -> None:
+        """Plain chat completion: model, messages, temperature, max_tokens, no
+        response_format (structured output is undecided; step 3e reports on it)."""
+        fake_llm.script(["main"])
+        service(model="z-ai/some-model").categorize_email(EMAIL)
+        body = fake_llm.requests[0]["json"]
+        assert body["model"] == "z-ai/some-model"
+        assert body["temperature"] == 0.0
+        assert body["max_tokens"] == 500
+        assert "response_format" not in body
+        assert body.get("stream") in (None, False)
+
+    def test_no_attribution_headers(self, service: Callable[..., LLMService], fake_llm: FakeLLMServer) -> None:
+        fake_llm.script(["main"])
+        service().categorize_email(EMAIL)
+        headers = fake_llm.requests[0]["headers"]
+        assert "http-referer" not in headers
+        assert "x-title" not in headers
+
+    @pytest.mark.parametrize("status", [429, 500, 503])
+    def test_no_retry_on_http_error(
+        self, service: Callable[..., LLMService], fake_llm: FakeLLMServer, status: int
+    ) -> None:
+        """The SDK retries by default; here one failure is one failed message
+        (the label run counts it and moves on)."""
+        fake_llm.script([FakeReply(status=status), "main"])
+        with pytest.raises(LLMCategorizationError):
+            service().categorize_email(EMAIL)
+        assert fake_llm.request_count == 1
+
+    def test_interaction_log_names_openrouter(
+        self, service: Callable[..., LLMService], fake_llm: FakeLLMServer, tmp_path: Path
+    ) -> None:
+        fake_llm.script(["main"])
+        service().categorize_email(EMAIL)
+        assert '"service": "openrouter"' in (tmp_path / "llm_interactions.json").read_text()
+
+    def test_construction_contacts_nothing_and_reads_no_file(self, tmp_path: Path) -> None:
+        backend = OpenRouterBackend(
+            model="m", key_file=str(tmp_path / "absent.key"), temperature=0.0, timeout=5
+        )
+        assert (backend.name, backend.model) == ("openrouter", "m")

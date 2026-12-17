@@ -10,7 +10,8 @@ under the same key names:
                temperature, gpt_oss_reasoning, max_content_length, timeout,
                max_consecutive_failures, system_prompt, user_prompt,
                sender_rules, personal_domains, sender_rules_file,
-               llm_body_mode, llm_body_head_lines, escalation
+               llm_body_mode, llm_body_head_lines, escalation,
+               openrouter (model, key_file)
     load:      category_actions, default_actions, category_tab_map
 
 Loading goes through misty-config (load_label_file): with a file named
@@ -217,6 +218,16 @@ class LabelEscalation(_Strict):
     body_head_lines: int = 10
 
 
+class LabelOpenRouter(_Strict):
+    """The openrouter backend (openrouter_backend.py). Loading the config never
+    reads the key file; the backend reads it at each request."""
+
+    # The slug is checked against OpenRouter's model list in step 3e.
+    model: str = "glm-5.3:flash"
+    # A file holding only the API key; ~ is expanded when it is read.
+    key_file: str = "~/.config/eca/openrouter.key"
+
+
 class LabelTransform(_Strict):
     """How to classify. Field names and meanings as the old TransformConfig."""
 
@@ -236,6 +247,7 @@ class LabelTransform(_Strict):
     llm_body_mode: Literal["none", "head", "full"] = "none"
     llm_body_head_lines: int = 20
     escalation: LabelEscalation = LabelEscalation()
+    openrouter: LabelOpenRouter = LabelOpenRouter()
 
 
 class LabelLoad(_Strict):

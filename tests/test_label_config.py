@@ -24,7 +24,13 @@ from _pytest.capture import CaptureResult  # not re-exported by pytest
 from misty_config import ConfigError
 from pydantic import ValidationError
 
-from email_labeler.label_config import LabelConfig, LabelEscalation, LabelPaths, load_label_file
+from email_labeler.label_config import (
+    LabelConfig,
+    LabelEscalation,
+    LabelOpenRouter,
+    LabelPaths,
+    load_label_file,
+)
 from email_labeler.pipeline import cli
 
 EXAMPLE = Path(__file__).parent.parent / "examples" / "label.yaml"
@@ -65,6 +71,27 @@ def test_minimal_config_loads_with_defaults(tmp_path: Path) -> None:
     assert config.transform.max_consecutive_failures == 5
     assert config.load.default_actions == ("apply_label",)
     assert config.load.category_actions == {}
+
+
+def test_openrouter_block_defaults(tmp_path: Path) -> None:
+    """Loading the config never reads the key file; the path is kept as written."""
+    config = load(tmp_path, minimal())
+    assert config.transform.openrouter.model == "glm-5.3:flash"
+    assert config.transform.openrouter.key_file == "~/.config/eca/openrouter.key"
+
+
+def test_openrouter_block_is_read(tmp_path: Path) -> None:
+    data = minimal()
+    data["pipeline"]["transform"]["openrouter"] = {"model": "z-ai/glm-x", "key_file": "/k/or.key"}
+    config = load(tmp_path, data)
+    assert config.transform.openrouter == LabelOpenRouter(model="z-ai/glm-x", key_file="/k/or.key")
+
+
+def test_unknown_openrouter_key_fails(tmp_path: Path) -> None:
+    data = minimal()
+    data["pipeline"]["transform"]["openrouter"] = {"api_key": "sk-nope"}
+    with pytest.raises(ConfigError, match="api_key"):
+        load(tmp_path, data)
 
 
 def test_full_config_loads(tmp_path: Path) -> None:

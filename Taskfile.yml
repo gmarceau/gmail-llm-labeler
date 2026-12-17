@@ -13,6 +13,7 @@ vars:
     email_labeler/classify.py
     email_labeler/llm_backend.py
     email_labeler/ollama_backend.py
+    email_labeler/openrouter_backend.py
     tests/helpers
     tests/test_backend_contract.py
     tests/test_classify.py
