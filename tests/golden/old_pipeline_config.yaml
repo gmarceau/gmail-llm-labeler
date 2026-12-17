@@ -1,0 +1,49 @@
+# Golden-record config for tests/test_golden_decisions.py (bead gmail-llm-labeler-9fs.7.3).
+#
+# The transform and load settings of config_production_7b.yaml as of 2026-12-17,
+# copied so the golden test does not depend on the live config or on the real
+# sender-rules file (which holds personal addresses). Sender rules and
+# personal_domains are a small synthetic subset. The prompts are left at their
+# defaults: the LLM is a stub, so the prompt text does not change any decision.
+#
+# Changing a setting here changes tests/golden/decisions.json: regenerate with
+#   UPDATE_GOLDEN=1 venv/bin/python -m pytest --no-cov tests/test_golden_decisions.py
+pipeline:
+  transform:
+    llm_service: "ollama"
+    model: "qwen2.5:7b"
+    temperature: 0
+    max_content_length: 6000
+    timeout: 45
+    skip_on_error: true
+    categories:
+      - "transaction"
+      - "newsletter"
+      - "marketing"
+      - "cold-outreach"
+      - "main"
+    sender_rules:
+      substack.com: newsletter
+    personal_domains:
+      - gmail.com
+      - yahoo.com
+    llm_body_mode: none
+    escalation:
+      enabled: true
+      body_head_lines: 10
+
+  load:
+    category_tab_map:
+      transaction: updates
+      newsletter: forums
+      marketing: updates
+      main: primary
+    category_actions:
+      cold-outreach:
+        - "apply_label"
+        - "archive"
+    apply_labels: true
+    create_missing_labels: true
+    default_actions:
+      - "apply_label"
+      - "apply_category_tab"
