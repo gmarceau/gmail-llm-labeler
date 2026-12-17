@@ -1,8 +1,8 @@
 """Read-only analysis of the LLM interaction and categorization error logs.
 
-Both logs are append-only files of back-to-back JSON objects — the
-interaction log pretty-printed, the error log compact — so neither is
-valid JSON or JSONL as a whole; they need an incremental raw_decode
+Both logs are append-only files of back-to-back JSON objects (the
+interaction log pretty-printed, the error log compact), so neither is
+valid JSON or JSONL as a whole. They need an incremental raw_decode
 walk (see llm_service._log_interaction and _log_error, the writers).
 
 Production records are told from test-suite pollution structurally:
@@ -14,7 +14,7 @@ The log files are the label config's paths: (--config FILE, or the config/
 cascade), unless --log / --errors-log name them.
 
 Bare invocation (no subcommand) dumps every record as one enriched
-JSON line — pipe to yq/jq/grep for ad-hoc analysis; every filter
+JSON line. Pipe it to yq/jq/grep for ad-hoc analysis: every filter
 (production-only, time range, sender) is a select in the pipe tool.
 The human subcommands (days/runs/show) summarize instead. The error
 log needs no dump mode: it is already compact JSONL.
@@ -194,7 +194,7 @@ def _visibility_filter(records: List[Record], args: argparse.Namespace) -> List[
 
 
 def cmd_dump(args: argparse.Namespace) -> int:
-    """Emit enriched records as JSON lines — pipe to yq/jq/grep."""
+    """Emit enriched records as JSON lines, to pipe to yq/jq/grep."""
     records = _visibility_filter(_selected_records(args), args)
     for rec in records:
         print(json.dumps(rec.enriched(), ensure_ascii=False))
@@ -338,6 +338,6 @@ def main(argv: List[str] | None = None) -> int:
         code: int = args.func(args)
         return code
     except BrokenPipeError:
-        # Downstream (head/grep/yq) closed the pipe — exit quietly.
+        # Downstream (head/grep/yq) closed the pipe: exit quietly.
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         return 0

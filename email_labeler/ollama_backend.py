@@ -19,20 +19,20 @@ OLLAMA_BASE_URL = "http://localhost:11434/v1"
 MAX_TOKENS = 500
 
 # Context-size buckets for ollama num_ctx (see num_ctx). ollama
-# spawns a fresh llama-server — with its own private copy of the model
-# weights — for every distinct context size instead of reusing a loaded
+# spawns a fresh llama-server, with its own private copy of the model
+# weights, for every distinct context size instead of reusing a loaded
 # runner that could serve the request. Requesting num_ctx proportionate to
 # each prompt therefore accumulated duplicate runners until memory pressure
-# wedged the machine (2026-10-06 incident: five qwen2.5:7b runners resident
+# hung the machine (2026-10-06 incident: five qwen2.5:7b runners resident
 # on a 16GB M1, 28GB of swap in use; a mid-run spawn took >120s to load and
-# five consecutive emails timed out — the "Shortcuts automation timed out"
-# report). All requests must snap to one of a few coarse sizes so a single
+# five consecutive emails timed out: the "Shortcuts automation timed out"
+# report). All requests must round to one of a few coarse sizes so a single
 # warm runner serves the whole batch.
 _CTX_LADDER = (2048, 4096, 8192)
 
 # Absolute fallbacks for scheduled-run environments whose PATH omits
 # Homebrew (observed: PATH had ~/.cargo/bin but not /opt/homebrew/bin,
-# so `local["ollama"]` raised CommandNotFound while ollama sat installed).
+# so `local["ollama"]` raised CommandNotFound although ollama was installed).
 _OLLAMA_BIN_CANDIDATES = (
     "/opt/homebrew/bin/ollama",  # macOS Apple Silicon (Homebrew)
     "/usr/local/bin/ollama",  # macOS Intel (Homebrew) / manual install
@@ -71,7 +71,7 @@ def num_ctx(messages: Sequence[ChatMessage]) -> int:
 
     Needed tokens are over-estimated at 4 chars per token (English runs
     4-5) plus the response budget and slack, so the prompt is never
-    clipped — then the ladder quantizes the result so requests of
+    clipped. Then the ladder quantizes the result so requests of
     similar size hit the same num_ctx and ollama reuses its loaded
     runner instead of spawning a duplicate one (see _CTX_LADDER).
     """
@@ -81,7 +81,7 @@ def num_ctx(messages: Sequence[ChatMessage]) -> int:
             return step
     # Beyond the ladder. This pipeline's prompts stay far below it in
     # practice (user prompt ~3.5k chars + max_content_length), so this
-    # is a degenerate case — serve it unquantized rather than clip.
+    # is a degenerate case: serve it unquantized rather than clip.
     return needed
 
 
@@ -131,12 +131,12 @@ class OllamaBackend:
         The OpenAI-compat /v1 endpoint drops num_ctx entirely (verified against
         ollama 0.32.5: neither a top-level num_ctx nor nested options.num_ctx
         reaches the runner) and silently clips oversized prompts to ~2k tokens
-        with degenerate output — the empty-completion failure mode of
-        2026-10-04. The native endpoint honors options, so this backend
-        speaks it directly: one transport, no dummy api key. num_ctx comes
+        with degenerate output (the empty completions of
+        2026-10-04). The native endpoint honors options, so this backend
+        calls it directly: one transport, no dummy api key. num_ctx comes
         from the coarse ladder, not the raw prompt length, so ollama
         keeps one loaded runner instead of spawning a private model copy per
-        distinct prompt size (the 2026-10-06 runner-stampede incident).
+        distinct prompt size (the 2026-10-06 incident, see _CTX_LADDER).
         The format field is a JSON schema (structured outputs): ollama
         constrains decoding so category can only be a configured label.
         """

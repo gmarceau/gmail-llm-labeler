@@ -110,7 +110,7 @@ def run(config: LabelConfig, since: str, out: TextIO) -> None:
     query = review_query(since, config.extract.notmuch_query, t.categories)
     records = search(query, None, config.extract.lieer_maildir)
     result = candidates(records, t.sender_rules, t.personal_domains)
-    # As print() did before: the YAML, then one blank line.
+    # The YAML, then one blank line.
     out.write(yaml.dump(result, default_flow_style=False, sort_keys=False, allow_unicode=True))
     out.write("\n")
     out.flush()
