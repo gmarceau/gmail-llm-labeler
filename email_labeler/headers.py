@@ -82,7 +82,7 @@ _REPLY_PREFIX_RE = re.compile(r"^\s*(?:(?:re|fwd?|fw)\s*:\s*)+", re.IGNORECASE)
 def strip_reply_prefix(subject: str) -> str:
     """Remove leading Re:/Fwd: markers so the LLM judges the underlying subject.
 
-    A reply/forward prefix is not itself a signal of personal correspondence — a
+    A reply/forward prefix is not itself a signal of personal correspondence: a
     recruiter or sales/fundraising sender resends "Re:" follow-ups to threads that
     were never answered. Stripping it keeps a "Re: <pitch>" from being read as a
     personal reply. Only the LLM's view is normalized; the stored subject is intact.
@@ -90,12 +90,12 @@ def strip_reply_prefix(subject: str) -> str:
     return _REPLY_PREFIX_RE.sub("", subject)
 
 
-# Domain-name lexicon: a company domain whose label contains one of these is
-# suggestive of a recruiting/GTM/agency operation (e.g. get-rockstar-hiring-ai.com,
+# Domain-name lexicon: a company domain whose label contains one of these
+# suggests a recruiting/GTM/agency operation (e.g. get-rockstar-hiring-ai.com,
 # unifygtm.com). Substring match against the registered-domain label.
 #
 # Precision note (0fa): `gtm` is matched only as a *suffix* of a longer label, not as a
-# bare label — `gtm.com` alone is a mundane payroll vendor (already ruled transaction),
+# bare label: `gtm.com` alone is a mundane payroll vendor (already ruled transaction),
 # while `unifygtm.com`/`gtmhire.com` are the agency pattern we want. The other tokens
 # are distinctive enough that a bare-label match is fine (`talent.com`, `jobs.*`).
 _DOMAIN_LEXICON = ("hiring", "talent", "recruit", "staffing", "careers", "jobs")
@@ -134,7 +134,7 @@ def compute_sender_signals(
 
     Sender gating (freemail and already-ruled senders never receive a block)
     lives in classify.build_signals, so "is a company domain" and "has no
-    sender rule" would be constants of every emitted block — the production
+    sender rule" would be constants of every emitted block. The production
     prompt states them once instead of repeating them here per email.
     """
     signals: List[str] = []
@@ -146,7 +146,7 @@ def compute_sender_signals(
         label = sender_domain.split(".")[0]
         hits = [word for word in _DOMAIN_LEXICON if word in label]
         # Suffix-only tokens (gtm) must extend a longer label, so the bare `gtm.com`
-        # payroll vendor is not swept in; `unifygtm.com` still is.
+        # payroll vendor is not matched; `unifygtm.com` still is.
         hits += [
             suffix
             for suffix in _DOMAIN_LEXICON_SUFFIXES
@@ -193,7 +193,7 @@ def compute_sender_signals(
 
 
 def format_signals_block(signals: List[str]) -> str:
-    """Render signals as a compact, clearly-labelled advisory block for the prompt.
+    """Render signals as a compact, clearly labelled advisory block for the prompt.
 
     Returns "" for an empty list so callers can append unconditionally.
     """

@@ -188,9 +188,9 @@ def classify_email(
     category, explanation = categorize(email_content)
 
     # Tiered escalation: a header-only "main" for an unruled company-domain
-    # sender is exactly the recruiter/cold-mail leak — re-classify once with
-    # the body head, where the tell-tale cues live. Max one extra pass.
-    # "main" is the production personal-correspondence category name —
+    # sender is where recruiter and cold mail gets through. Re-classify once
+    # with the body head, which holds the cues. Max one extra pass.
+    # "main" is the production personal-correspondence category name,
     # hardcoded by design: this gate is coupled to the configured category
     # naming, so renaming the category means updating this trigger too.
     if category == "main" and should_escalate(email, config, strip=strip):
@@ -264,11 +264,11 @@ def build_email_content(
     *,
     strip: Strip = strip_html,
 ) -> str:
-    """Build the LLM input: header-first (no fixed rules — the LLM judges from
+    """Build the LLM input: header-first (no fixed rules: the LLM judges from
     headers directly), with body inclusion gated by llm_body_mode.
 
     For header-poor mail a compact "Signals:" block of deterministic facts is
-    appended (advisory only — the LLM still judges). See build_signals.
+    appended (advisory only: the LLM still judges). See build_signals.
 
     `body_mode`/`body_head_lines` override the configured llm_body_mode for a
     single call (used by escalation's second pass, which forces "head").
@@ -301,8 +301,8 @@ def is_ruled_or_personal_sender(sender: str, config: ClassifySettings) -> bool:
     personal/freemail domain match, or a sender_rules entry for its exact
     address or its registered domain.
 
-    Shared by the escalation and signals gates — the two copies of this
-    check once drifted apart, so there is exactly one now.
+    The escalation and signals gates both call this one check, so they
+    cannot disagree.
     """
     domain = extract_domain(sender)
     return (
@@ -345,7 +345,7 @@ def build_signals(email: Mail, config: ClassifySettings) -> str:
     personal senders are excluded (their mail is legitimately personal). This
     keeps the block focused on the header-poor cold-mail case it was built for.
 
-    A sender the user has *already made a judgment about* is excluded too — an
+    A sender the user has *already made a judgment about* is excluded too: an
     address or domain with any sender_rules entry, not just a personal_domains
     match. The signals exist to help the LLM on senders nobody has ruled on;
     injecting a block for a ruled sender (e.g. repucci.org: main, an
@@ -379,11 +379,11 @@ def smart_truncate(content: str, max_content_length: int) -> str:
 
 
 # Base confidence per category, keyed by the PRODUCTION category names
-# (transaction/newsletter/marketing/cold-outreach/main) — coupled to the
+# (transaction/newsletter/marketing/cold-outreach/main). It is coupled to the
 # configured category naming, like the escalation gate's "main" trigger:
 # renaming a category means re-keying this table. Personal correspondence
-# ("main") and transactional mail ("transaction") are the high-stakes tiers —
-# missing either is costly — while the bulk categories sit at the neutral
+# ("main") and transactional mail ("transaction") are the high-stakes tiers:
+# missing either is costly. The bulk categories sit at the neutral
 # base. A configured category absent from the table (e.g. a dev config on
 # the legacy capitalized defaults) gets the same neutral base.
 BASE_CONFIDENCE = {

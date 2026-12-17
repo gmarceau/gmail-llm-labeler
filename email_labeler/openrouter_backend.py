@@ -12,8 +12,7 @@ enum, and provider.require_parameters so OpenRouter routes only to providers
 that honor it. The shared parser in LLMService is unchanged and still checks
 the answer: a reply wrapped in a markdown fence (what z-ai/glm-5.3-flash sends
 without a schema, step 3e) fails. Reasoning effort low: the model reasons by
-default and that spends max_tokens. Step 3c had the parse path only (plain
-text, no response_format); 3g replaced it. No app-attribution headers
+default and that spends max_tokens. No app-attribution headers
 (HTTP-Referer, X-Title).
 """
 
@@ -55,7 +54,7 @@ def read_key(key_file: str) -> str:
         key = path.read_text().strip()
     except OSError as e:
         # from None: the OSError's text is only the path and the reason, but
-        # nothing about reading the key needs to ride along on the error.
+        # the error should carry nothing from reading the key.
         raise OpenRouterKeyError(
             f"cannot read the openrouter key file {path}: {e.strerror or type(e).__name__}"
         ) from None

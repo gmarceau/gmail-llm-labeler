@@ -76,7 +76,7 @@ class LLMService:
             categories: List of category labels for email classification.
             max_content_length: Maximum length of email content before truncation.
             model: Optional model name. If not provided, uses the per-service
-                default — label always passes config.transform.model.
+                default; label always passes config.transform.model.
             service: Which backend to build when none is passed: "ollama"
                 (case-insensitive), the only one.
             gpt_oss_reasoning: Reasoning-effort level ("low"/"medium"/"high") rendered
@@ -85,8 +85,8 @@ class LLMService:
             system_prompt: Optional custom system prompt with template support.
             user_prompt: Optional custom user prompt with template support.
             temperature: Sampling temperature.
-            timeout: Request timeout (seconds) for the ollama backend built here — a hung
-                call fails fast instead of parking the run forever. Mirrors the
+            timeout: Request timeout (seconds) for the ollama backend built here: a hung
+                call fails fast instead of blocking the run forever. Mirrors the
                 transform.timeout default; label always passes the config value.
             llm_log_file, error_log_file: Where to append the interaction and
                 error logs (label.make_llm passes the config's paths). None:
@@ -151,7 +151,7 @@ class LLMService:
             subject_line = email_content.split("\n", 1)[0]
             subject = subject_line.replace("Subject: ", "").strip()
 
-        # Smart truncation: keep beginning + end to preserve footer (unsubscribe, signatures)
+        # Truncation: keep beginning + end to preserve footer (unsubscribe, signatures)
         if len(email_content) > self.max_content_length:
             max_len = self.max_content_length
             keep_start = int(max_len * 0.6)  # 60% from beginning
@@ -234,7 +234,7 @@ class LLMService:
 
         Empty, unparseable, or unknown-category responses raise ValueError;
         categorize_email turns that into an error-log entry and an
-        LLMCategorizationError — never a silently invented category. No
+        LLMCategorizationError. A category is never invented silently. No
         free-text scan or fuzzy match: the ollama backend constrains output to
         the category enum, so an off-schema reply is an error and the message
         stays uncategorized until the next run.
