@@ -10,10 +10,15 @@ The new path, beside the old pipeline (bead gmail-llm-labeler-cdj.4):
 Each message's lines are applied right away, then printed, so a run that is
 stopped keeps the messages it finished and the output lists only what was
 written. --dry-run prints the same lines and writes nothing.
+
+After transform.max_consecutive_failures classifications fail in a row, the
+run stops (TooManyFailures) and leaves the rest for the next run. Only an LLM
+answer resets the streak: a sender-rule message asks no LLM, so it says
+nothing about whether the LLM is back.
 """
 
 import logging
-from typing import List, Optional, TextIO
+from typing import List, Optional, TextIO, Tuple
 
 from .classify import classify_email
 from .config import ConfigError, PathConfig
@@ -24,6 +29,10 @@ from .pipeline.config import LoadConfig, PipelineConfig
 from .tag_lines import TagDecision, render
 
 logger = logging.getLogger(__name__)
+
+class TooManyFailures(Exception):
+    """The run stopped after too many classifications failed in a row."""
+
 
 KNOWN_ACTIONS = {"apply_label", "archive", "mark_as_read", "star", "apply_category_tab"}
 
@@ -84,7 +93,8 @@ def run(
     With dry_run, print only and write nothing. Returns the number of messages
     that failed to classify (logged, skipped). A notmuch failure (NotmuchError)
     stops the run: the message being written keeps no category tag, so the
-    next run picks it up again.
+    next run picks it up again. max_consecutive_failures failures in a row
+    stop it too (TooManyFailures), keeping what was written so far.
     """
     lieer_maildir = config.extract.lieer_maildir
     if lieer_maildir is None:
@@ -92,9 +102,17 @@ def run(
 
     records = search(config.extract.notmuch_query, limit, lieer_maildir)
     logger.info(f"label{' --dry-run' if dry_run else ''}: {len(records)} message(s) selected")
-    categorize = (llm or make_llm(config, paths)).categorize_email
-
+    llm_categorize = (llm or make_llm(config, paths)).categorize_email
+    max_streak = config.transform.max_consecutive_failures
     failures = 0
+    streak = 0
+
+    def categorize(content: str) -> Tuple[str, str]:
+        nonlocal streak
+        answer = llm_categorize(content)
+        streak = 0  # the LLM answered
+        return answer
+
     for rec in records:
         mail = EmailRecord(
             id=rec["id"],
@@ -109,7 +127,14 @@ def run(
             decision = classify_email(mail, config.transform, categorize)
         except Exception as e:
             failures += 1
+            streak += 1
             logger.error(f"cannot classify {rec['id']!r} ({rec['subject']!r}): {e}")
+            if streak >= max_streak:
+                raise TooManyFailures(
+                    f"stopped after {streak} consecutive failures "
+                    f"(transform.max_consecutive_failures); the remaining "
+                    f"message(s) are left for the next run"
+                ) from e
             continue
         lines: List[str] = render(
             decision_for(rec["id"], rec["subject"], decision.category, decision.source, config.load)

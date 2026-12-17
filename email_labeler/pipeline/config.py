@@ -11,7 +11,7 @@ import os
 from typing import Dict, List, Literal, Optional
 
 import yaml
-from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from ..config import ConfigError, PathsConfig
 from ..notmuch_mail import check_lieer_maildir
@@ -86,6 +86,9 @@ class TransformConfig(BaseModel):
     max_content_length: int = 4000
     timeout: int = 30
     skip_on_error: bool = True
+    # 'label' stops after this many classifications fail in a row (a dead or
+    # wedged LLM), leaving the rest for the next run, and exits non-zero.
+    max_consecutive_failures: int = Field(default=5, ge=1)
     categories: List[str] = [
         "Marketing",
         "Response Needed / High Priority",

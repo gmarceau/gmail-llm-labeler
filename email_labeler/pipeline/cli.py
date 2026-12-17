@@ -390,7 +390,7 @@ def label(args):
         failures = label_module.run(
             config, args.limit, sys.stdout, dry_run=args.dry_run, paths=paths
         )
-    except (ConfigError, NotmuchError, ValueError) as e:
+    except (ConfigError, NotmuchError, ValueError, label_module.TooManyFailures) as e:
         _log.error(f"label: {e}")
         return 1
     if failures:
