@@ -76,7 +76,7 @@ def test_minimal_config_loads_with_defaults(tmp_path: Path) -> None:
 def test_openrouter_block_defaults(tmp_path: Path) -> None:
     """Loading the config never reads the key file; the path is kept as written."""
     config = load(tmp_path, minimal())
-    assert config.transform.openrouter.model == "glm-5.3:flash"
+    assert config.transform.openrouter.model == "z-ai/glm-5.3-flash"
     assert config.transform.openrouter.key_file == "~/.config/eca/openrouter.key"
 
 

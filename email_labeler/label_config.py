@@ -222,8 +222,9 @@ class LabelOpenRouter(_Strict):
     """The openrouter backend (openrouter_backend.py). Loading the config never
     reads the key file; the backend reads it at each request."""
 
-    # The slug is checked against OpenRouter's model list in step 3e.
-    model: str = "glm-5.3:flash"
+    # Slug confirmed against OpenRouter's public model list on 2026-12-17
+    # (step 3e). The slug "glm-5.3:flash" is not in it.
+    model: str = "z-ai/glm-5.3-flash"
     # A file holding only the API key; ~ is expanded when it is read.
     key_file: str = "~/.config/eca/openrouter.key"
 
