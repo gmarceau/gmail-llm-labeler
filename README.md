@@ -23,7 +23,7 @@ is done when it carries a category tag.
    inbox tab, and `-inbox` for a category you chose to archive.
 5. `gmi push` turns the tags into Gmail labels.
 
-Steps 1 and 5 are yours to run. There is no scheduler yet.
+`bin/gmail-llm-labeler` runs steps 1 to 5 in one go (see Scheduled runs).
 
 ## What you need
 
@@ -180,6 +180,33 @@ the key and nothing else, by default `~/.config/eca/openrouter.key`.
 - Two log files, under `~/.local/share/gmail-llm-labeler/logs/` unless the
   config says otherwise. They hold message text, so keep them private.
 
+## Scheduled runs
+
+`bin/gmail-llm-labeler` is the one command to schedule. It runs, in order:
+
+1. `gmi sync`: push your own tag edits, then pull the new mail;
+2. `gmail-llm label`, with the local ollama only;
+3. `gmi push`: the new tags go to Gmail as labels.
+
+It stops at the first step that fails and prints `FAILED: <step>` on stderr.
+When `label` exits 1 (some messages got no category) it still pushes the
+tags it wrote, then exits 1. When a run is already going, a second one exits
+0 at once and does nothing.
+
+It finds lieer's repo from the config: the parent of `lieer_maildir`, under
+notmuch's `database.path`. It needs `yq`, and finds `gmi` in
+`~/.local/bin` and `notmuch` in `/opt/homebrew/bin` even when the scheduler
+gives it a short PATH.
+
+On this Mac a Shortcuts personal automation runs it on a timer, with a Run
+Shell Script action that calls the script by its full path. To stop the
+scheduled runs, open Shortcuts, then Automation, and turn that automation
+off; turn it back on to start them again. To run one cycle by hand:
+
+```bash
+bin/gmail-llm-labeler
+```
+
 ## Tests
 
 ```bash
@@ -211,6 +238,7 @@ gmail-llm-labeler/
 │   ├── llm_backend.py         # what a backend must do
 │   ├── ollama_backend.py      # local ollama
 │   └── openrouter_backend.py  # OpenRouter, on demand only
+├── bin/gmail-llm-labeler      # the scheduled cycle: gmi sync, label, gmi push
 ├── config/default.yml         # the default config
 ├── examples/label.yaml        # a small commented config
 ├── docs/CONFIGURATION.md      # every config key
