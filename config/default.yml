@@ -18,9 +18,9 @@ pipeline:
     temperature: 0  # deterministic classification
     max_content_length: 6000
     # Per-request LLM timeout. One warm qwen2.5:7b runner answers in 3-7s
-    # typical / ~10-20s with a cold model load. 45s fails a truly hung call
-    # fast instead of parking the run 120s per email (the 2026-10-06
-    # incident burned 5x120s on wedged calls; see ollama_backend _CTX_LADDER).
+    # typical / ~10-20s with a cold model load. 45s fails a hung call
+    # fast instead of holding the run 120s per email (the 2026-10-06
+    # incident spent 5x120s on wedged calls; see ollama_backend _CTX_LADDER).
     timeout: 45
     categories:
       - transaction
@@ -45,11 +45,11 @@ pipeline:
     # hits are never escalated, and escalation only fires when llm_body_mode=none
     # (in head/full the first pass already sees more body, so it is inert there).
     #
-    # body_head_lines: 10 is deliberate. Recruiter/sales pitches front-load the cue —
-    # the greeting, one or two lines with the hook ("Series A stealth startup backed
-    # by …", "an opportunity that made me think of you", a referral bonus) — within the
-    # first ~5-8 lines; 10 gives margin without reaching the signature/legal footer,
-    # which adds only noise. Raise only if a real pitch is seen to bury the cue later.
+    # body_head_lines: 10 is deliberate. Recruiter/sales pitches put the cue within
+    # the first ~5-8 lines: the greeting, then one or two lines with the hook
+    # ("Series A stealth startup backed by …", "an opportunity that made me think of
+    # you", a referral bonus). 10 gives margin without reaching the signature/legal
+    # footer, which adds only noise. Raise it only if a real pitch puts the cue later.
     escalation:
       enabled: true
       body_head_lines: 10

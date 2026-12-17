@@ -24,9 +24,8 @@ OpenAI-compatible route, the key read from its file at each call, no
 attribution headers, structured output (response_format json_schema strict,
 provider.require_parameters, reasoning effort low; step 3g), no retries. The
 unit tests in test_llm_service.py cover the same with
-mocks. When the backend interface was extracted (step 3b) these tests kept
-their assertions; only the patch targets moved from llm_service to
-ollama_backend, where the ollama code now lives.
+mocks. The patch targets are in ollama_backend, where the ollama code lives
+(the backend interface was extracted in step 3b).
 """
 
 import logging

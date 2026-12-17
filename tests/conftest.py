@@ -41,9 +41,10 @@ def mock_logging() -> Iterator[None]:
 @pytest.fixture(autouse=True)
 def isolate_llm_logs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep the LLM logs out of the production log dir
-    (~/.local/share/gmail-llm-labeler/logs/): 'label' and llm-log resolve a log
-    the config leaves unset in the default log dir, from-imported into label's
-    namespace, so it is patched there. Autouse, no opt-out.
+    (~/.local/share/gmail-llm-labeler/logs/). When the config leaves a log path
+    unset, 'label' and llm-log put that log in the default log dir. label
+    from-imports get_default_log_dir, so it is patched in label's namespace.
+    Autouse, no opt-out.
     """
     monkeypatch.setattr("email_labeler.label.get_default_log_dir", lambda: tmp_path / "default-logs")
 
@@ -91,7 +92,7 @@ def notmuch_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> NotmuchCorpus
     monkeypatch.setenv("NOTMUCH_CONFIG", str(db.config_path))
     monkeypatch.delenv("NOTMUCH_DATABASE", raising=False)
     monkeypatch.delenv("NOTMUCH_PROFILE", raising=False)
-    # Belt and braces: the database notmuch actually opens is ours.
+    # A second check: the database that notmuch opens is ours.
     configured = Path(db.run("config", "get", "database.path").strip()).resolve()
     assert configured.is_relative_to(tmp_path.resolve()), configured
     return db

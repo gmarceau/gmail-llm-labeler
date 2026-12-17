@@ -388,13 +388,13 @@ class TestLLMService:
 class TestOllamaNumCtx:
     """Every ollama request sizes its context window via the _CTX_LADDER (bead 0km).
 
-    Nothing ever set num_ctx, so long prompts silently clipped to the server's
-    default context (2048/4096) and produced empty or degenerate completions.
-    The native /api/chat call now carries options.num_ctx that covers the
-    prompt — and, since ollama spawns a private runner for every distinct
-    context size, snaps to a coarse ladder so one warm runner serves the
-    whole batch (2026-10-06 runner-stampede: per-prompt sizes left five
-    qwen2.5:7b runners on a 16GB M1 and runs timed out in swap).
+    Without num_ctx, a long prompt is silently clipped to the server's
+    default context (2048/4096) and gives an empty or degenerate completion.
+    The native /api/chat call carries options.num_ctx that covers the prompt.
+    Ollama spawns a private runner for every distinct context size, so the
+    size snaps to a coarse ladder and one warm runner serves the whole batch
+    (2026-10-06 runner-stampede: per-prompt sizes left five qwen2.5:7b
+    runners on a 16GB M1 and runs timed out in swap).
     """
 
     def test_num_ctx_covers_prompt_and_snaps_to_ladder(self) -> None:
@@ -436,9 +436,9 @@ class TestOllamaNumCtx:
         assert num_ctx(messages) == 4096
 
     def test_num_ctx_beyond_ladder_serves_unquantized(self) -> None:
-        """A prompt larger than the top rung keeps its exact size — clipping a
-        real prompt would recreate the empty-completion failure mode that
-        motivated num_ctx in the first place, so quantization yields."""
+        """A prompt larger than the top rung keeps its exact size. Clipping it
+        would bring back the empty completions that num_ctx is there to
+        prevent, so such a prompt is not quantized."""
         messages: List[ChatMessage] = [{"role": "user", "content": "x" * 30000}]
 
         # needed = 30000//4 + 500 + 512 = 8512 > 8192
@@ -518,7 +518,8 @@ class TestOllamaNumCtx:
 
 class TestOllamaStructuredOutput:
     """The ollama call constrains output to the category enum (bead 1mf), and
-    an off-schema or non-JSON reply is an error — no text-scan/fuzzy rescue."""
+    an off-schema or non-JSON reply is an error: no text scan or fuzzy match
+    rescues it."""
 
     def _categorize_with_reply(self, content: str) -> Tuple[str, str]:
         with (
