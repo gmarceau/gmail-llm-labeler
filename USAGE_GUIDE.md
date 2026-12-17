@@ -481,6 +481,212 @@ with code 2.
   the LLM nothing more. The message being written keeps no category tag, so
   the next run picks it up.
 
+## The notmuch tool: `review-senders`
+
+This part also covers the new tool. The legacy parts below it (from
+"Overview" on) are removed at the cutover (bead gmail-llm-labeler-9fs.2).
+
+`review-senders` lists the senders that no sender rule covers yet. You read
+the list, pick a category for the senders you know, and add them to
+`sender_rules`. After that, `label` gives their mail a category with no LLM
+call.
+
+It only reads. It writes no tag, asks no LLM and does not talk to Gmail.
+
+### Run it
+
+Run from the repo root. You need `notmuch` on your PATH and a notmuch
+database that holds lieer's Maildir. It uses the same config as `label`.
+
+```bash
+venv/bin/python -m email_labeler.pipeline.cli review-senders --config examples/label.yaml --since 2026-11-01
+```
+
+On the test database this prints:
+
+```yaml
+- rule: carol.neighbor@gmail.com
+  count: 1
+  samples:
+  - subject: Package left at my door
+    headers: {}
+    has_unsubscribe: false
+- rule: bob.colleague@gmail.com
+  count: 1
+  samples:
+  - subject: Notes from today
+    headers: {}
+    has_unsubscribe: false
+- rule: store-receipts.example
+  count: 1
+  samples:
+  - subject: 'Your receipt for order #12345'
+    headers: {}
+    has_unsubscribe: false
+- rule: shop-deals.example
+  count: 1
+  samples:
+  - subject: '48-hour sale: 30% off everything'
+    headers:
+      list-unsubscribe: <https://example.invalid/unsub>
+      list-unsubscribe-post: List-Unsubscribe=One-Click
+      precedence: bulk
+      feedback-id: campaign42:shop-deals:example
+    has_unsubscribe: true
+- rule: weekly-digest.example
+  count: 1
+  samples:
+  - subject: This week in review
+    headers:
+      list-unsubscribe: <https://example.invalid/unsub>
+      list-unsubscribe-post: List-Unsubscribe=One-Click
+      list-id: <weekly.digest.example>
+      precedence: bulk
+    has_unsubscribe: true
+- rule: talentbridge-partners.example
+  count: 1
+  samples:
+  - subject: Head of Engineering opportunity at a Series A startup
+    headers: {}
+    has_unsubscribe: false
+- rule: alice.friend@gmail.com
+  count: 1
+  samples:
+  - subject: Dinner Saturday?
+    headers: {}
+    has_unsubscribe: false
+```
+
+The test database has 8 messages under lieer's Maildir. Seven are listed.
+The eighth comes from `substack.com`, which `examples/label.yaml` already has
+a rule for.
+
+These tests build the test database and check the command:
+
+```bash
+venv/bin/python -m pytest --no-cov tests/test_review_senders.py
+```
+
+Today: 27 passed.
+
+### Which mail it lists
+
+- Only mail under lieer's Maildir (`extract.lieer_maildir`), like `label`.
+- Only mail received in the `--since` window.
+- Of that, the mail that `extract.notmuch_query` selects, plus the mail that
+  already has a category tag. So mail that `label` tagged on an earlier run
+  is still listed. Sent mail and mail you archived by hand are not.
+- Minus every sender that a rule covers: its address or its domain is a key
+  of `sender_rules`.
+
+### `--since`
+
+`--since` says how far back to read. It takes one notmuch date: `4weeks`,
+`30d`, `2026-12-01`. The default is `4weeks`.
+
+```bash
+venv/bin/python -m email_labeler.pipeline.cli review-senders --config examples/label.yaml --since 60d
+```
+
+The test mail is dated November 2026. While that is less than 60 days ago,
+this prints the same list as above.
+
+When the window holds no uncovered sender, the command prints an empty list
+and exits with code 0. The test mail is older than 4 weeks, so the default
+window gives:
+
+```bash
+venv/bin/python -m email_labeler.pipeline.cli review-senders --config examples/label.yaml
+```
+
+```yaml
+[]
+```
+
+### The output
+
+The output is YAML on standard output: one entry per sender, the sender with
+the most messages first. Senders with the same count are in the order of
+their newest message.
+
+- `rule`: the key to add to `sender_rules`. For a domain listed in
+  `transform.personal_domains` (such as `gmail.com`) it is the full address,
+  because each address there is a different person. For any other sender it
+  is the registered domain: mail from `news@mail.substack.com` is listed
+  under `substack.com`.
+- `count`: how many messages from this sender are in the window.
+- `samples`: every one of those messages, with no cap. Each has:
+  - `subject`: the subject line.
+  - `headers`: the headers that help tell bulk mail from personal mail, when
+    the message has them: `list-unsubscribe`, `list-unsubscribe-post`,
+    `list-id`, `precedence`, `auto-submitted`, `x-mailer`, `feedback-id`,
+    `reply-to`, `return-path`, `sender`.
+  - `has_unsubscribe`: true when the message has a `List-Unsubscribe` header
+    or the word "unsubscribe" in its body.
+
+The samples are printed on the terminal only. The command logs nothing and
+writes no file, so your subjects and headers stay out of the log files.
+
+### Every two weeks
+
+The Taskfile has an entry for the review. It reads the config in `config/`
+(`config/default.yml` with your `config/local.yml` merged over it), and the
+last 4 weeks of mail:
+
+```bash
+task review-senders
+```
+
+Flags go after `--`:
+
+```bash
+task review-senders -- --since 2026-11-01 --config examples/label.yaml
+```
+
+On the test database this second command prints the same list as in
+"Run it".
+
+The workflow:
+
+1. Run `task review-senders`.
+2. Read the entries from the top. For each sender you know, pick one of the
+   categories of `transform.categories`. Skip the senders you are not sure
+   about: the LLM keeps classifying their mail.
+3. Add one line per sender to `sender_rules`, the `rule` value as the key:
+
+   ```yaml
+   sender_rules:
+     substack.com: newsletter
+     shop-deals.example: marketing
+   ```
+
+   The rules are in the config file, or in the file that
+   `transform.sender_rules_file` names (see
+   [docs/CONFIGURATION.md](docs/CONFIGURATION.md)).
+4. Run it again. The senders you added are gone from the list. With the rule
+   above added to a copy of `examples/label.yaml`, the list on the test
+   database has six entries and `shop-deals.example` is not one of them.
+
+A rule changes only the mail that `label` classifies after you add it. Mail
+that already has a category tag keeps it.
+
+### When something goes wrong
+
+Every error is printed on standard error with exit code 2.
+
+- **`--since must be one notmuch date with no spaces, quotes or
+  parentheses`**: write the date as one word, for example `2weeks` and not
+  `"2 weeks"`.
+- **`Didn't understand date specification`**: notmuch cannot read the date.
+  The message also shows the whole notmuch query.
+- **`Invalid sender_rules ... rule values must be one of the configured
+  categories`**: a rule names a category that is not in
+  `transform.categories`. The message lists the rules to fix.
+- **`[]` when you expected senders**: check `extract.lieer_maildir` and the
+  `--since` window. A wrong directory matches nothing and is not an error.
+- Other config errors and `notmuch not found on PATH` are the same as for
+  `label`.
+
 ---
 
 ## Overview
