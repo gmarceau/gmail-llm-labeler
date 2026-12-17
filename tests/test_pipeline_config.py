@@ -511,6 +511,26 @@ class TestColdOutreachConfig:
         assert prod_config.transform.escalation.enabled is True
         assert prod_config.transform.escalation.body_head_lines >= 1
 
+    def test_production_header_only_with_ten_line_escalation(self, prod_config):
+        """Pins the production escalation tuning: the first pass sees headers
+        only, and the second pass sees the first 10 body lines (where the
+        recruiter/sales hook sits, before the signature and legal footer)."""
+        assert prod_config.transform.llm_body_mode == "none"
+        assert prod_config.transform.escalation.body_head_lines == 10
+
+    def test_production_tab_routing(self, prod_config):
+        """Pins which Gmail tab each production category goes to. Every
+        category but cold-outreach gets its label plus its tab; cold-outreach
+        has no tab, it is archived instead (see test_routing_skips_primary_tab)."""
+        assert prod_config.load.category_tab_map == {
+            "transaction": "updates",
+            "newsletter": "forums",
+            "marketing": "updates",
+            "main": "primary",
+        }
+        assert prod_config.load.default_actions == ["apply_label", "apply_category_tab"]
+        assert set(prod_config.load.category_actions) == {"cold-outreach"}
+
     def test_routing_skips_primary_tab(self, prod_config):
         """cold-outreach gets its own label and is archived (not left in Primary)."""
         assert prod_config.load.category_tab_map.get("cold-outreach") != "primary"
