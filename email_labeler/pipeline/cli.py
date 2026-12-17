@@ -388,7 +388,9 @@ def label(args):
         return 2
     try:
         config = PipelineConfig.from_yaml(args.config)
-        failures = label_module.dry_run(config, args.limit, sys.stdout)
+        # The LLM logs go to this config's paths, not the CONFIG_FILE env var's.
+        paths = PathConfig(config_file=args.config)
+        failures = label_module.dry_run(config, args.limit, sys.stdout, paths=paths)
     except (ConfigError, NotmuchError, ValueError) as e:
         _log.error(f"label: {e}")
         return 1

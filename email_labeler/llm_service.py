@@ -115,6 +115,8 @@ class LLMService:
         user_prompt: Optional[str] = None,
         temperature: float = 0.0,
         timeout: int = 30,
+        llm_log_file: Optional[str] = None,
+        error_log_file: Optional[str] = None,
     ):
         """Initialize the LLM client.
 
@@ -140,6 +142,10 @@ class LLMService:
                 call fails fast instead of parking the pipeline forever. Mirrors the
                 TransformConfig.timeout default; the pipeline always passes the
                 config value.
+            llm_log_file, error_log_file: Where to append the interaction and
+                error logs. None means config.py's LLM_LOG_FILE/ERROR_LOG_FILE,
+                which come from the CONFIG_FILE env var at import; a command
+                with its own --config passes that file's paths here.
         """
         service = service.lower()
         if service not in _SUPPORTED_SERVICES:
@@ -155,6 +161,8 @@ class LLMService:
         self.temperature = temperature
         self.timeout = timeout
         self.gpt_oss_reasoning = gpt_oss_reasoning
+        self.llm_log_file = llm_log_file
+        self.error_log_file = error_log_file
         self.model = model or _DEFAULT_MODELS[service]
         # The openai service keeps an SDK client; the ollama service calls its
         # native /api/chat per request (see _call_ollama) and holds no client.
@@ -442,7 +450,7 @@ class LLMService:
             "response": response,
             "processed_email": email_content,
         }
-        with open(LLM_LOG_FILE, "a") as f:
+        with open(self.llm_log_file or LLM_LOG_FILE, "a") as f:
             f.write(json.dumps(log_entry, indent=2) + "\n")
 
     def _log_error(self, email_content: str, error: str):
@@ -453,5 +461,5 @@ class LLMService:
             "error": error,
             "email_preview": email_content[:500] if email_content else "No content",
         }
-        with open(ERROR_LOG_FILE, "a") as f:
+        with open(self.error_log_file or ERROR_LOG_FILE, "a") as f:
             f.write(json.dumps(error_entry) + "\n")

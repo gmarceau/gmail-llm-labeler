@@ -50,7 +50,7 @@ output:
 venv/bin/python -m pytest --no-cov tests/test_label_dry_run.py
 ```
 
-Today: 8 passed.
+Today: 9 passed.
 
 ### What it reads
 
@@ -105,7 +105,10 @@ Without `--dry-run` it refuses to run, logs
 with code 2.
 
 The LLM service still appends to its own log files, as it does in the legacy
-pipeline.
+pipeline: each LLM answer to `paths.llm_log_file` and each failure to
+`paths.error_log_file`, both from the file given with `--config`. Without a
+`paths:` block they go to `~/.local/share/gmail-llm-labeler/logs/`. The env
+vars `LLM_LOG_FILE` and `ERROR_LOG_FILE` win over the file.
 
 ### Options
 

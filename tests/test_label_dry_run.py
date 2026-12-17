@@ -143,3 +143,38 @@ def test_unknown_action_is_a_config_error():
     load = LoadConfig(category_actions={"main": ["apply_label", "teleport"]})
     with pytest.raises(ConfigError, match="teleport"):
         decision_for("x@y", "s", "main", "llm", load)
+
+
+def test_label_writes_the_llm_logs_to_the_configs_paths(
+    notmuch_db, ollama, config_file, tmp_path, monkeypatch, capsys
+):
+    """The LLM logs go where --config's paths: block says, not to the paths
+    config.py resolved at import from CONFIG_FILE (bead gmail-llm-labeler-cdj.7).
+
+    The autouse isolate_llm_logs fixture points the import-time defaults at
+    tmp_path; they must stay untouched.
+    """
+    from tests.helpers.fake_llm import FakeReply
+
+    for key in ("LLM_LOG_FILE", "ERROR_LOG_FILE", "DATABASE_FILE", "PIPELINE_LOG_DIR"):
+        monkeypatch.delenv(key, raising=False)
+    logs = tmp_path / "from-config"
+    data = yaml.safe_load(config_file.read_text())
+    data["paths"] = {
+        "database_file": str(logs / "db.sqlite"),
+        "llm_log_file": str(logs / "llm.json"),
+        "error_log_file": str(logs / "errors.log"),
+        "test_output_file": str(logs / "test.csv"),
+        "test_summary_file": str(logs / "summary.json"),
+        "pipeline_log_dir": str(logs / "run-logs"),
+    }
+    config_file.write_text(yaml.safe_dump(data))
+    ollama.script([FakeReply(status=500)])  # one failure, so the error log is written too
+
+    code, _ = run_cli(monkeypatch, capsys, "label", "--config", str(config_file), "--dry-run")
+    assert code == 1
+
+    assert (logs / "llm.json").read_text().strip()
+    assert (logs / "errors.log").read_text().strip()
+    assert not Path(llm_service_module.LLM_LOG_FILE).exists()
+    assert not Path(llm_service_module.ERROR_LOG_FILE).exists()

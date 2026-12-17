@@ -13,7 +13,7 @@ import logging
 from typing import List, Optional, TextIO
 
 from .classify import classify_email
-from .config import ConfigError
+from .config import ConfigError, PathConfig
 from .llm_service import LLMService
 from .notmuch_mail import search
 from .pipeline.base import EmailRecord
@@ -49,7 +49,9 @@ def decision_for(
     )
 
 
-def make_llm(config: PipelineConfig) -> LLMService:
+def make_llm(config: PipelineConfig, paths: Optional[PathConfig] = None) -> LLMService:
+    """The LLM service for the config. paths (from the same --config) says where
+    its logs go; without it they go to config.py's import-time defaults."""
     t = config.transform
     return LLMService(
         categories=t.categories,
@@ -61,6 +63,8 @@ def make_llm(config: PipelineConfig) -> LLMService:
         timeout=t.timeout,
         system_prompt=t.system_prompt,
         user_prompt=t.user_prompt,
+        llm_log_file=str(paths.llm_log_file) if paths else None,
+        error_log_file=str(paths.error_log_file) if paths else None,
     )
 
 
@@ -69,6 +73,7 @@ def dry_run(
     limit: Optional[int],
     out: TextIO,
     llm: Optional[LLMService] = None,
+    paths: Optional[PathConfig] = None,
 ) -> int:
     """Print the tag lines for the mail the query selects; write nothing.
 
@@ -80,7 +85,7 @@ def dry_run(
 
     records = search(config.extract.notmuch_query, limit, lieer_maildir)
     logger.info(f"label --dry-run: {len(records)} message(s) selected")
-    categorize = (llm or make_llm(config)).categorize_email
+    categorize = (llm or make_llm(config, paths)).categorize_email
 
     failures = 0
     for rec in records:
