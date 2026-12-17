@@ -17,6 +17,7 @@ from email_labeler.llm_service import LLMService
 from email_labeler.pipeline.config import (
     ConfigError,
     EscalationConfig,
+    ExtractConfig,
     PipelineConfig,
     TransformConfig,
 )
@@ -685,3 +686,21 @@ class TestFromEnv:
 
         with pytest.raises(ValidationError):
             PipelineConfig.from_env()
+
+
+# ------------------------------------------- extract: notmuch settings (bead cdj.1)
+
+
+@pytest.mark.parametrize("bad", ["/opt/mail/x.gmail/mail", "../x.gmail/mail", 'x"y', ""])
+def test_config_refuses_a_bad_lieer_maildir(bad):
+    with pytest.raises(ValueError):
+        ExtractConfig(lieer_maildir=bad)
+
+
+def test_production_config_carries_the_notmuch_settings():
+    root = Path(__file__).resolve().parent.parent
+    config = PipelineConfig.from_yaml(str(root / "config_production_7b.yaml"))
+    assert config.extract.lieer_maildir == "gmarceau.gmail/mail"
+    query = config.extract.notmuch_query
+    for excluded in ("CHAOC", "paton-family", *config.transform.categories):
+        assert f"not tag:{excluded}" in query

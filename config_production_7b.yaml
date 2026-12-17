@@ -25,6 +25,12 @@ pipeline:
     gmail_query: "in:inbox -label:CHAOC -label:paton-family -label:main -label:marketing -label:newsletter -label:transaction -label:cold-outreach"
     batch_size: 10
     max_results: 500
+    # notmuch path (not used by the Gmail pipeline above). Same exclusions as
+    # gmail_query; search() adds path:"<lieer_maildir>/**" in front, so only
+    # lieer's Maildir is ever read. lieer_maildir is relative to notmuch's
+    # database.path.
+    notmuch_query: "tag:inbox and not tag:CHAOC and not tag:paton-family and not tag:main and not tag:marketing and not tag:newsletter and not tag:transaction and not tag:cold-outreach"
+    lieer_maildir: gmarceau.gmail/mail
 
   transform:
     llm_service: "ollama"
