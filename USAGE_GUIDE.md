@@ -1,5 +1,160 @@
 # Gmail LLM Labeler - Usage Guide
 
+## The notmuch tool: `label --dry-run`
+
+This part covers the new tool, which reads mail through notmuch. The legacy
+parts below it (from "Overview" on) are removed at the cutover (bead
+gmail-llm-labeler-9fs.2).
+
+`label --dry-run` shows what the labeler would do to your mail. It finds the
+mail to classify with notmuch, picks a category for each message, and prints
+the tag changes. It writes nothing.
+
+### Run it
+
+Run from the repo root. You need `notmuch` on your PATH, a notmuch database
+that holds lieer's Maildir, and ollama with the model named in the config.
+
+```bash
+venv/bin/python -m email_labeler.pipeline.cli label --config examples/label_dry_run.yaml --dry-run
+```
+
+`examples/label_dry_run.yaml` is a small config for this command. Before you
+use it on your own mail, set `extract.lieer_maildir` in it (see
+[docs/CONFIGURATION.md](docs/CONFIGURATION.md)).
+
+On the test database, with the test LLM, the command prints:
+
+```
+# main llm Package left at my door
++main +personal -- id:bad-filename@corpus.test
+# main llm Notes from today
++main +personal -- id:two-files@corpus.test
+# transaction llm Your receipt for order #12345
++transaction +updates -- id:transaction@corpus.test
+# marketing llm 48-hour sale: 30% off everything
++marketing +updates -- id:tab-routed@corpus.test
+# newsletter rule New post: notes on gardening
++newsletter +forums -- id:sender-rule@corpus.test
+# cold-outreach escalated Head of Engineering opportunity at a Series A startup
++cold-outreach -inbox -- id:cold-outreach@corpus.test
+# main llm Dinner Saturday?
++main +personal -- id:personal@corpus.test
+```
+
+The test database is 9 made-up messages (`tests/helpers/corpus.py`), and the
+test LLM is a fake ollama server. This test builds both and checks the same
+output:
+
+```bash
+venv/bin/python -m pytest --no-cov tests/test_label_dry_run.py
+```
+
+Today: 8 passed.
+
+### What it reads
+
+- The config file given with `--config`.
+- The notmuch database, through the `notmuch` program. It asks notmuch which
+  database to use (`notmuch config get database.path`).
+- The message files that the search selects.
+
+It reads only mail under lieer's Maildir, a directory inside the notmuch
+database such as `me.gmail/mail`. You name it with `extract.lieer_maildir`.
+Mail in any other Maildir of the same database is never read or classified.
+The test database has 9 messages: 8 under lieer's Maildir and 1 in a second
+Maildir. The run above classifies 7 of the 8, because the default query skips
+the one that already has a category tag.
+
+### What it prints
+
+Two lines per message, newest message first, on standard output:
+
+```
+# <category> <source> <subject>
+<tag changes> -- id:<message id>
+```
+
+The first line is a comment for you. `<source>` says where the category came
+from:
+
+- `rule`: a sender rule matched; the LLM was not asked.
+- `llm`: one LLM call.
+- `escalated`: a second LLM call that also saw the top of the body.
+
+The second line is a line of `notmuch tag --batch` input: the tags to add
+(`+`) and remove (`-`), then the message. The changes come from the `load`
+settings of the config:
+
+| Action in the config | Tag change |
+|----------------------|------------|
+| `apply_label` | `+<category>` |
+| `archive` | `-inbox` |
+| `mark_as_read` | `-unread` |
+| `star` | `+flagged` |
+| `apply_category_tab` | `+<tab tag>`, from `category_tab_map` (the `primary` tab is the tag `personal`) |
+
+The category tag is always added, even for a category with no `apply_label`
+action.
+
+### It writes nothing
+
+The command changes no tag, no file and no Gmail label. It only prints.
+Without `--dry-run` it refuses to run, logs
+`label writes tags only in a later slice; run it with --dry-run` and exits
+with code 2.
+
+The LLM service still appends to its own log files, as it does in the legacy
+pipeline.
+
+### Options
+
+- `--config FILE` (or `-c`): the config file. Required.
+- `--dry-run`: print the tag lines and write nothing. Required for now.
+- `--limit N`: classify at most N messages, the newest N.
+- `-v`: also log progress. Logs go to standard error, so the tag lines on
+  standard output stay clean.
+
+```bash
+venv/bin/python -m email_labeler.pipeline.cli label --config examples/label_dry_run.yaml --dry-run --limit 2
+```
+
+On the test database this prints the first two messages of the output above
+(four lines).
+
+### How it finds mail
+
+The module `email_labeler/notmuch_mail.py` does the reading. It runs one
+`notmuch search` for the query in `extract.notmuch_query`, with
+`path:"<lieer_maildir>/**"` put in front. That path term is what keeps every
+other Maildir out. The search returns messages newest first, and `--limit`
+counts messages. For each message it then asks notmuch for the message's
+files. A message can have two files, for example a second copy in another
+Maildir; it reads the first one by name inside lieer's Maildir and ignores
+the rest. The file name itself does not matter: a file that is not named the
+way lieer names files is read like any other, and the message is known by its
+notmuch message id. If notmuch is missing or fails, if a file cannot be read,
+or if a message has no file under lieer's Maildir, the command logs the cause,
+prints no tag line and exits with code 1.
+
+### When something goes wrong
+
+- **Nothing is printed, exit code 0.** The search matched no mail. Check that
+  `extract.lieer_maildir` is right: a wrong directory matches nothing and is
+  not an error. This counts the mail notmuch sees under it:
+
+  ```bash
+  notmuch count 'path:"me.gmail/mail/**"'
+  ```
+
+  On the test database it prints `8`.
+- **`extract.lieer_maildir is not set`**, exit code 1: add it to the config.
+- **`notmuch not found on PATH`**, exit code 1.
+- **`cannot classify ...`**: the LLM failed on that message. The message is
+  skipped, the others are still printed, and the exit code is 1.
+
+---
+
 ## Overview
 
 This guide explains how to use the gmail-llm-labeler with custom configurations for automatic email categorization using local Ollama LLM models.

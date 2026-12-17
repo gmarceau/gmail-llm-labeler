@@ -1,5 +1,77 @@
 # Configuration Guide
 
+## The notmuch tool: settings for `label --dry-run`
+
+This part covers the new tool, which reads mail through notmuch. The legacy
+parts below it (from "Quick Start" on) are removed at the cutover (bead
+gmail-llm-labeler-9fs.2).
+
+`label --dry-run` takes its settings from the file given with `--config`.
+Two settings under `pipeline.extract` say which mail it reads.
+`examples/label_dry_run.yaml` is a small working file; USAGE_GUIDE.md
+describes the command.
+
+```yaml
+pipeline:
+  extract:
+    lieer_maildir: me.gmail/mail
+    notmuch_query: "tag:inbox and not tag:main"
+```
+
+### `extract.lieer_maildir`
+
+lieer's Maildir: the directory where lieer keeps the Gmail mail. Required;
+there is no default. Only mail under this directory is read.
+
+Write it relative to notmuch's mail root. This prints the root:
+
+```bash
+notmuch config get database.path
+```
+
+If the root is `/opt/mail` and lieer's Maildir is `/opt/mail/me.gmail/mail`,
+the setting is `me.gmail/mail`.
+
+The value must be a plain relative path. An absolute path, a `..` part, a
+double quote or one of `* ? [ ]` is refused when the config is loaded.
+
+### `extract.notmuch_query`
+
+Which mail to classify, as a notmuch query (see `notmuch-search-terms(7)`).
+The tool puts `path:"<lieer_maildir>/**"` in front of it, so the query can
+never reach mail outside lieer's Maildir.
+
+The default is:
+
+```
+tag:inbox and not tag:CHAOC and not tag:paton-family and not tag:main and not tag:marketing and not tag:newsletter and not tag:transaction and not tag:cold-outreach
+```
+
+In words: mail in the inbox, minus two kinds of mail.
+
+- `CHAOC` and `paton-family`: two labels that are kept out of triage.
+- `main`, `marketing`, `newsletter`, `transaction`, `cold-outreach`: the
+  five category tags. A message that has one is already classified.
+
+The default names the categories of the production config. If your
+`transform.categories` are different, write your own query that leaves out
+your category tags.
+
+Use `"*"` for all mail in lieer's Maildir. An empty query is an error.
+
+### Other settings the command uses
+
+- `transform`: the LLM service and model, the categories, the sender rules
+  and the escalation settings. They mean the same as in the legacy pipeline.
+- `load.category_actions`, `load.default_actions` and
+  `load.category_tab_map`: the actions per category. The command prints them
+  as tag changes; the table is in USAGE_GUIDE.md.
+
+The other settings (`sync`, `monitoring`, `paths`, and the rest of `extract`)
+are not used by this command.
+
+---
+
 ## Quick Start
 
 The simplest way to use Gmail LLM Labeler is to just run it - files are automatically stored in the right place for your operating system:

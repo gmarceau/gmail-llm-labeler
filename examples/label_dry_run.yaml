@@ -1,0 +1,48 @@
+# A small config for 'label --dry-run' (the notmuch tool).
+#
+#   venv/bin/python -m email_labeler.pipeline.cli label --config examples/label_dry_run.yaml --dry-run
+#
+# The command reads mail through notmuch, asks the LLM for a category, and
+# prints the tag changes. It writes nothing. See USAGE_GUIDE.md.
+pipeline:
+  extract:
+    # lieer's Maildir, relative to notmuch's database.path
+    # (see: notmuch config get database.path). Required. Only mail under this
+    # directory is read.
+    lieer_maildir: me.gmail/mail
+    # Which mail to classify, as a notmuch query. This line is the default, so
+    # it can be left out: the inbox, minus mail that already has a category tag.
+    notmuch_query: "tag:inbox and not tag:CHAOC and not tag:paton-family and not tag:main and not tag:marketing and not tag:newsletter and not tag:transaction and not tag:cold-outreach"
+
+  transform:
+    llm_service: "ollama"
+    model: "qwen2.5:7b"
+    timeout: 45
+    categories:
+      - "transaction"
+      - "newsletter"
+      - "marketing"
+      - "cold-outreach"
+      - "main"
+    # A known sender gets its category with no LLM call.
+    sender_rules:
+      substack.com: newsletter
+    personal_domains:
+      - gmail.com
+
+  load:
+    # Category -> Gmail inbox tab. The tab is printed as a tag
+    # (primary is the tag 'personal').
+    category_tab_map:
+      transaction: updates
+      newsletter: forums
+      marketing: updates
+      main: primary
+    # Actions for one category; the others get default_actions.
+    category_actions:
+      cold-outreach:
+        - "apply_label"
+        - "archive"
+    default_actions:
+      - "apply_label"
+      - "apply_category_tab"
