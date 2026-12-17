@@ -13,21 +13,20 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.helpers.corpus import CORPUS, LIEER_ACCOUNT
-from tests.helpers.fake_llm import FakeReply
+from tests.helpers.corpus import CORPUS, LIEER_ACCOUNT, NotmuchCorpus
+from tests.helpers.fake_llm import FakeLLMServer, FakeReply
 from tests.helpers.network_guard import NetworkBlockedError
-
 
 # ---------------------------------------------------------------- notmuch
 
 
-def _search_files(notmuch_db, query):
+def _search_files(notmuch_db: NotmuchCorpus, query: str) -> list[Path]:
     out = notmuch_db.run("search", "--output=files", query)
     return sorted(Path(line) for line in out.splitlines() if line)
 
 
 @pytest.mark.notmuch
-def test_notmuch_db_lives_under_tmp_path(notmuch_db, tmp_path):
+def test_notmuch_db_lives_under_tmp_path(notmuch_db: NotmuchCorpus, tmp_path: Path) -> None:
     configured = Path(notmuch_db.run("config", "get", "database.path").strip())
     assert configured.resolve().is_relative_to(tmp_path.resolve())
     assert notmuch_db.root.resolve().is_relative_to(tmp_path.resolve())
@@ -35,14 +34,14 @@ def test_notmuch_db_lives_under_tmp_path(notmuch_db, tmp_path):
 
 
 @pytest.mark.notmuch
-def test_notmuch_finds_every_corpus_message(notmuch_db):
+def test_notmuch_finds_every_corpus_message(notmuch_db: NotmuchCorpus) -> None:
     out = notmuch_db.run("search", "--output=messages", "*")
     ids = {line.removeprefix("id:") for line in out.splitlines() if line}
     assert ids == {m.message_id for m in CORPUS.values()}
 
 
 @pytest.mark.notmuch
-def test_lieer_path_scope_excludes_the_other_maildir(notmuch_db):
+def test_lieer_path_scope_excludes_the_other_maildir(notmuch_db: NotmuchCorpus) -> None:
     out = notmuch_db.run(
         "search", "--output=messages", f"path:{LIEER_ACCOUNT}/mail/**"
     )
@@ -54,14 +53,14 @@ def test_lieer_path_scope_excludes_the_other_maildir(notmuch_db):
 
 
 @pytest.mark.notmuch
-def test_two_files_message_has_one_file_in_each_maildir(notmuch_db):
+def test_two_files_message_has_one_file_in_each_maildir(notmuch_db: NotmuchCorpus) -> None:
     files = _search_files(notmuch_db, f"id:{CORPUS['two_files'].message_id}")
     assert len(files) == 2
     assert {f.parent.parent for f in files} == {notmuch_db.lieer_maildir, notmuch_db.other_maildir}
 
 
 @pytest.mark.notmuch
-def test_lieer_filenames_carry_the_gmail_id_except_the_bad_one(notmuch_db):
+def test_lieer_filenames_carry_the_gmail_id_except_the_bad_one(notmuch_db: NotmuchCorpus) -> None:
     for key, msg in CORPUS.items():
         files = _search_files(notmuch_db, f"id:{msg.message_id}")
         lieer_files = [f for f in files if f.is_relative_to(notmuch_db.lieer_maildir)]
@@ -74,14 +73,14 @@ def test_lieer_filenames_carry_the_gmail_id_except_the_bad_one(notmuch_db):
 
 
 @pytest.mark.notmuch
-def test_already_categorized_message_carries_its_category_tag(notmuch_db):
+def test_already_categorized_message_carries_its_category_tag(notmuch_db: NotmuchCorpus) -> None:
     msg = CORPUS["already_categorized"]
     out = notmuch_db.run("search", "--output=tags", f"id:{msg.message_id}")
     assert set(out.split()) >= {"inbox", "newsletter"}
 
 
 @pytest.mark.notmuch
-def test_notmuch_db_messages_resolve_through_the_fixture(notmuch_db):
+def test_notmuch_db_messages_resolve_through_the_fixture(notmuch_db: NotmuchCorpus) -> None:
     assert notmuch_db.message_files("personal") == [
         notmuch_db.lieer_maildir / "cur" / f"{CORPUS['personal'].gmail_id}:2,"
     ]
@@ -90,7 +89,7 @@ def test_notmuch_db_messages_resolve_through_the_fixture(notmuch_db):
 # ---------------------------------------------------------------- fake LLM
 
 
-def test_fake_llm_answers_ollama_chat_in_script_order(fake_llm):
+def test_fake_llm_answers_ollama_chat_in_script_order(fake_llm: FakeLLMServer) -> None:
     fake_llm.script(["main", "newsletter"])
     answers = []
     for _ in range(2):
@@ -103,7 +102,7 @@ def test_fake_llm_answers_ollama_chat_in_script_order(fake_llm):
     assert fake_llm.requests[0]["json"] == {"model": "m", "messages": []}
 
 
-def test_fake_llm_answers_openai_chat_completions(fake_llm):
+def test_fake_llm_answers_openai_chat_completions(fake_llm: FakeLLMServer) -> None:
     fake_llm.script(["marketing"])
     r = httpx.post(f"{fake_llm.url}/v1/chat/completions", json={"model": "m", "messages": []})
     r.raise_for_status()
@@ -112,13 +111,13 @@ def test_fake_llm_answers_openai_chat_completions(fake_llm):
     assert fake_llm.request_count == 1
 
 
-def test_fake_llm_answer_by_request(fake_llm):
+def test_fake_llm_answer_by_request(fake_llm: FakeLLMServer) -> None:
     fake_llm.answer_by(lambda req: "transaction" if "receipt" in json.dumps(req) else "main")
     r = httpx.post(f"{fake_llm.url}/api/chat", json={"messages": [{"content": "your receipt"}]})
     assert json.loads(r.json()["message"]["content"])["category"] == "transaction"
 
 
-def test_fake_llm_raw_and_error_replies(fake_llm):
+def test_fake_llm_raw_and_error_replies(fake_llm: FakeLLMServer) -> None:
     fake_llm.script([FakeReply(content="not json"), FakeReply(status=500)])
     r = httpx.post(f"{fake_llm.url}/api/chat", json={})
     assert r.json()["message"]["content"] == "not json"
@@ -126,24 +125,24 @@ def test_fake_llm_raw_and_error_replies(fake_llm):
     assert r.status_code == 500
 
 
-def test_fake_llm_delay_triggers_client_timeout(fake_llm):
+def test_fake_llm_delay_triggers_client_timeout(fake_llm: FakeLLMServer) -> None:
     fake_llm.script([FakeReply(content="{}", delay=1.0)])
     with pytest.raises(httpx.TimeoutException):
         httpx.post(f"{fake_llm.url}/api/chat", json={}, timeout=0.2)
 
 
-def test_fake_llm_unscripted_request_fails_loudly(fake_llm):
+def test_fake_llm_unscripted_request_fails_loudly(fake_llm: FakeLLMServer) -> None:
     r = httpx.post(f"{fake_llm.url}/api/chat", json={})
     assert r.status_code == 500
     assert fake_llm.unscripted == 1
 
 
-def test_fake_llm_health_check_is_not_counted(fake_llm):
+def test_fake_llm_health_check_is_not_counted(fake_llm: FakeLLMServer) -> None:
     assert httpx.get(fake_llm.url).status_code == 200
     assert fake_llm.request_count == 0
 
 
-def test_real_llm_service_talks_to_fake_ollama(fake_llm, monkeypatch):
+def test_real_llm_service_talks_to_fake_ollama(fake_llm: FakeLLMServer, monkeypatch: pytest.MonkeyPatch) -> None:
     """The existing ollama path works against the fake server unchanged."""
     from email_labeler import ollama_backend
     from email_labeler.llm_service import LLMService
@@ -162,7 +161,7 @@ def test_real_llm_service_talks_to_fake_ollama(fake_llm, monkeypatch):
 # ---------------------------------------------------------------- network guard
 
 
-def test_guard_refuses_non_localhost_connection():
+def test_guard_refuses_non_localhost_connection() -> None:
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
         with pytest.raises(NetworkBlockedError):
@@ -172,21 +171,21 @@ def test_guard_refuses_non_localhost_connection():
         s.close()
 
 
-def test_guard_refuses_dns_lookup_of_remote_host():
+def test_guard_refuses_dns_lookup_of_remote_host() -> None:
     with pytest.raises(NetworkBlockedError):
         socket.getaddrinfo("example.com", 443)
 
 
-def test_guard_refuses_http_client_to_remote_host():
+def test_guard_refuses_http_client_to_remote_host() -> None:
     with pytest.raises((NetworkBlockedError, httpx.ConnectError)):
         httpx.get("https://openrouter.ai/api/v1/models", timeout=2)
 
 
-def test_guard_allows_localhost(fake_llm):
+def test_guard_allows_localhost(fake_llm: FakeLLMServer) -> None:
     assert httpx.get(fake_llm.url.replace("127.0.0.1", "localhost")).status_code == 200
 
 
-def test_guard_does_not_block_subprocesses():
+def test_guard_does_not_block_subprocesses() -> None:
     """The guard is in-process only; it must not break plain subprocess use."""
     assert subprocess.run(["true"]).returncode == 0
 
@@ -194,7 +193,7 @@ def test_guard_does_not_block_subprocesses():
 # ---------------------------------------------------------------- dummy key
 
 
-def test_dummy_key_file(dummy_key_file, tmp_path):
+def test_dummy_key_file(dummy_key_file: Path, tmp_path: Path) -> None:
     from tests.helpers import DUMMY_KEY
 
     assert dummy_key_file.is_relative_to(tmp_path)

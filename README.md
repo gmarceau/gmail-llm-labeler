@@ -99,61 +99,32 @@ The first time you run the application, it will:
 
 ## Configuration
 
-Create a `.env` file in the project root with your LLM provider settings:
+The settings live in `config/default.yml` (in the repo), with your own
+`config/local.yml` (gitignored) merged over it; set at least
+`pipeline.extract.lieer_maildir` there. `default.yml` reads the reviewed
+sender rules from `sender_rules.yaml` in the repo root (gitignored: it holds
+real addresses); create it, even empty. No `.env` file is read.
 
-### Option A: Using OpenAI
+The LLM is ollama on your machine (`transform.model`, `transform.ollama_base_url`).
+A remote model (OpenRouter) runs only with `label --backend openrouter`.
 
-```env
-OPENAI_API_KEY=your_openai_api_key_here
-```
-
-### Option B: Using Ollama (Local)
-
-Select Ollama in your pipeline config (`transform.llm_service: ollama`,
-`transform.model: gpt-oss:20b` — see `examples/pipeline_config_local.yaml`).
-Only the endpoint is configured via `.env`:
-
-```env
-OLLAMA_BASE_URL=http://localhost:11434/v1
-```
-
-> **Note**: The `credentials.json` file handles Gmail authentication. You don't need to set `GOOGLE_CLIENT_ID` or `GOOGLE_CLIENT_SECRET` in `.env`.
-
-### Advanced Configuration
-
-For detailed configuration options including file paths, YAML configuration, and platform-specific defaults, see [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
+Every key is described in [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 
 ## Usage
 
-### Command Line Interface
-
-After installation, use the `gmail-pipeline` command:
+One command, `gmail-llm`:
 
 ```bash
-# Show available commands
-gmail-pipeline --help
-
-# Run the complete pipeline
-gmail-pipeline run
-
-# Run with a custom config file
-gmail-pipeline run --config examples/pipeline_config_local.yaml
-
-# Run in dry-run mode (no changes)
-gmail-pipeline run --dry-run
-
-# Run in preview mode
-gmail-pipeline run --preview
-
-# Show metrics from last run
-gmail-pipeline show-metrics
-
-# Validate configuration file
-gmail-pipeline validate-config examples/pipeline_config_local.yaml
-
-# Generate a sample configuration
-gmail-pipeline generate-config --output my_config.yaml
+gmail-llm label --dry-run     # print the tag changes, write nothing
+gmail-llm label               # classify the new mail and write the tags
+gmail-llm review-senders      # senders with no rule yet, as YAML to paste
+gmail-llm validate-config     # check the config
+gmail-llm llm-log days        # read the LLM logs
 ```
+
+The Taskfile wraps these: `task run`, `task dry-run`, `task review-senders`,
+`task validate-config`, and `task check` (lint, type-check, tests).
+[USAGE_GUIDE.md](USAGE_GUIDE.md) walks through each command.
 
 ## Testing
 
@@ -180,52 +151,35 @@ pytest -m integration
 
 ```
 gmail-llm-labeler/
-├── email_labeler/               # Main package
-│   ├── __init__.py
-│   ├── database.py              # Database operations
-│   ├── email_processor.py       # Gmail API operations
-│   ├── gmail_utils.py           # Gmail utility functions
-│   ├── llm_service.py           # LLM service interface
-│   ├── metrics.py               # Metrics tracking
-│   └── pipeline/                # ETL pipeline module
-│       ├── __init__.py
-│       ├── base.py              # Base classes
-│       ├── cli.py               # Command-line interface
-│       ├── config.py            # Configuration
-│       ├── extract_stage.py     # Extract stage
-│       ├── load_stage.py        # Load stage
-│       ├── orchestrator.py      # Pipeline orchestrator
-│       ├── sync_stage.py        # Sync stage
-│       └── transform_stage.py   # Transform stage
-├── tests/                       # Test suite
-│   ├── conftest.py              # Shared fixtures
-│   ├── test_cli.py
-│   ├── test_database.py
-│   ├── test_email_processor.py
-│   ├── test_llm_service.py
-│   ├── test_pipeline_orchestrator.py
-│   └── test_pipeline_stages.py
-├── docs/                        # Documentation
-│   └── CONFIGURATION.md         # Configuration guide
-├── examples/                    # Example configurations
-│   ├── example_config.yaml      # Example pipeline config
-│   └── pipeline_config_local.yaml  # Local development config
-├── pyproject.toml               # Project configuration
-├── setup.py                     # Setup script
-├── pytest.ini                   # Pytest configuration
-└── README.md                    # This file
+├── email_labeler/
+│   ├── cli.py                 # gmail-llm: the subcommands
+│   ├── label.py               # label: notmuch search -> classify -> tag lines
+│   ├── label_config.py        # the config (pydantic, read with misty-config)
+│   ├── classify.py            # sender rules, LLM input, escalation
+│   ├── notmuch_mail.py        # reading mail and writing tags with notmuch
+│   ├── tag_lines.py           # notmuch tag --batch lines
+│   ├── review_senders.py      # review-senders
+│   ├── llm_log.py             # llm-log
+│   ├── llm_service.py         # prompts, response parsing, LLM logs
+│   ├── llm_backend.py         # the backend interface
+│   ├── ollama_backend.py      # local ollama
+│   └── openrouter_backend.py  # OpenRouter, on demand only
+├── config/default.yml         # the default config
+├── examples/label.yaml        # a small commented config
+├── docs/CONFIGURATION.md      # every config key
+├── tests/                     # pytest suite (no network, no real mail)
+├── Taskfile.yml
+└── pyproject.toml
 ```
 
 ## Features
 
-- **Gmail Integration**: Fetches emails directly from Gmail using the Gmail API
-- **LLM Categorization**: Uses OpenAI GPT or Ollama for intelligent email categorization
-- **Automatic Labeling**: Applies Gmail labels based on categories
-- **ETL Pipeline**: Robust Extract-Transform-Load pipeline for batch processing
-- **Database Tracking**: SQLite database for tracking processed emails
-- **Metrics & Monitoring**: Built-in metrics tracking and reporting
-- **Dry Run Mode**: Test categorization without applying labels
-- **Comprehensive Testing**: Full test suite with pytest
+- **notmuch and lieer**: reads mail from lieer's Maildir through notmuch and
+  writes the result as tags; lieer syncs them to Gmail labels.
+- **Known senders first**: a sender rule sets the category with no LLM call.
+- **Local LLM**: ollama, with structured output limited to the categories.
+- **No state file**: a message is done when it carries a category tag.
+- **Dry run**: `label --dry-run` prints the tag changes and writes nothing.
 
 ## License
 

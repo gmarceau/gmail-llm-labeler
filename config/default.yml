@@ -5,8 +5,6 @@
 #   pipeline:
 #     extract:
 #       lieer_maildir: me.gmail/mail
-#     transform:
-#       sender_rules_file: ../sender_rules.yaml   # relative to config/
 #
 # A value written ${VAR} is read from the environment variable VAR.
 # docs/CONFIGURATION.md lists every key; examples/label.yaml is a commented example.
@@ -17,18 +15,117 @@ pipeline:
   transform:
     llm_service: ollama
     model: "qwen2.5:7b"
+    temperature: 0  # deterministic classification
+    max_content_length: 6000
+    # Per-request LLM timeout. One warm qwen2.5:7b runner answers in 3-7s
+    # typical / ~10-20s with a cold model load. 45s fails a truly hung call
+    # fast instead of parking the run 120s per email (the 2026-10-06
+    # incident burned 5x120s on wedged calls; see ollama_backend _CTX_LADDER).
+    timeout: 45
     categories:
       - transaction
       - newsletter
       - marketing
       - cold-outreach
       - main
+
+    # Known senders skip the LLM entirely. The reviewed sender_rules and
+    # personal_domains live in their own file, relative to this config/
+    # directory, because `review-senders` output is pasted into it every two
+    # weeks. The file holds real addresses, so it is gitignored; label fails
+    # until it exists (an empty file is fine).
+    sender_rules_file: ../sender_rules.yaml
+
+    # Headers only: no email body in the first LLM pass.
+    llm_body_mode: none
+
+    # Tiered escalation: when the header-only pass calls an unruled company-domain
+    # sender `main`, re-classify once with the body head (where cold-outreach cues
+    # like "Series A", equity, "brief chat" live). Freemail senders and sender-rule
+    # hits are never escalated, and escalation only fires when llm_body_mode=none
+    # (in head/full the first pass already sees more body, so it is inert there).
+    #
+    # body_head_lines: 10 is deliberate. Recruiter/sales pitches front-load the cue —
+    # the greeting, one or two lines with the hook ("Series A stealth startup backed
+    # by …", "an opportunity that made me think of you", a referral bonus) — within the
+    # first ~5-8 lines; 10 gives margin without reaching the signature/legal footer,
+    # which adds only noise. Raise only if a real pitch is seen to bury the cue later.
+    escalation:
+      enabled: true
+      body_head_lines: 10
+
+    user_prompt: |
+      Categorize this email into exactly ONE category. Choose the best match.
+      The email content below is the sender, subject, and mail headers
+      (List-Unsubscribe, List-Id, Precedence, etc.) that indicate whether this
+      is a bulk/automated email; it may or may not include body text, depending
+      on the current experiment variant.
+
+      Some emails also carry a "Signals:" block: deterministic facts computed
+      from the sender and headers (the domain name contains recruiting/GTM
+      words, return-path tells like plus-tags, forwarder rewrites or a null
+      bounce sender, or outreach phrases in the subject). The block appears
+      only for senders with no rule on file at an unruled company domain — its
+      very presence already tells you the sender is neither a known sender
+      nor a personal/freemail one. Treat these as ADVISORY evidence to weigh,
+      never as a decisive verdict: legitimate personal mail (a school, a
+      building manager, a therapist, a utility) also comes from company
+      domains. Use the signals to tip a borderline judgment, and still judge
+      the email as a whole.
+
+      transaction: Automated transactional or informational emails about my recent actions. Order confirmations, shipping updates, receipts, login alerts, password resets, account statements. NOT event invitations I haven't registered for yet. Only AUTOMATED emails!
+                - meetup.com emails ARE transaction when they are about an event I've registered/RSVPed for (confirmations, reminders, updates, changes to that event).
+
+      newsletter: Regular content from organizations, institutions, communities, or creators
+                - FROM a newsletter/subscription publishing platform
+                - Content from known creators and columnists (political commentary, analysis, essays)
+                - Named newsletters (recognized by name in the sender or subject): Volts, Recomendo, Nonsense, Jupitered, Krugman, skint
+                - Community updates or event invitations from schools, nonprofits, organizations, institutions
+                - Podcasts, podcast episodes
+                - Product updates from services I have an account with
+                - Usually carries bulk-mail headers (List-Unsubscribe, List-Id, Precedence: bulk/list)
+
+      marketing: Mass marketing emails, promotional content, overly eager call to action, customer engagement, surveys. Opted-in bulk promotional mail from services, stores, or organizations I have a relationship with (or that bought my address). Often carries bulk-mail headers (List-Unsubscribe, List-Id, Feedback-Id).
+                - meetup.com emails ARE marketing when they announce/recommend NEW events I have NOT registered for (group digests, "events for you", new event announcements).
+                - Product announcements, discounts, sales, newsletters-as-promotion from known or unknown brands.
+                - NOT cold-outreach: if the mail is an unsolicited pitch to ME personally (recruiter offering me a job, agency pitching their candidates/services, a founder pitching a partnership), it is cold-outreach even when personalized and bulk-looking.
+
+      cold-outreach: Unsolicited solicitation sent TO me by an individual at an unfamiliar company/org domain (NOT a personal freemail address like gmail.com), pitching a job, my candidacy, their product, or a partnership — even when personalized by name and well-researched. I never opted in and took no action that triggered it.
+                - Recruiter outreach: "I came across your background", "love your background", "an opportunity that made me think of you", "are you open to a brief chat", "head of eng at a series A startup", "backed by <VC>", comp/equity/funding details, "I offer a $5k referral bonus", "Senior/Staff/Lead/Head of/VPE ... Opportunity".
+                - Sales/BD outreach: pitching engineers, agencies, or services TO my company (e.g. "I have Ivy League Forward Deployed Engineers for Arch"), or a founder pitching a partnership.
+                - "Re:"/"Fwd:" on a cold thread does NOT make it personal — recruiters reuse subject lines. Judge by whether it is solicitation from an unfamiliar company domain.
+                - NOT main: friends/colleagues/wife forwarding a job lead or replying on a thread from their personal address STAY main. A recruiter writing the same subject from a company domain is cold-outreach, not main.
+                - NOT marketing: marketing is opted-in bulk promotion from brands; cold-outreach is one-off targeted solicitation from a person at a company.
+
+      main: Personal, one-on-one correspondence from an actual person — friends, family, colleagues, or my wife Linnea Paton. Typically from a personal freemail address (gmail.com and similar) or an individual's own address I recognize, with NO bulk-mail headers (no List-Unsubscribe/List-Id/Feedback-Id/Precedence: bulk). NOT automated, NOT from organizations/companies. NOT broadcast content (no podcasts, newsletters, mass announcements). NOT a company-domain solicitation (that is cold-outreach). A friend's or colleague's personal forward of a job listing is main; a recruiter's own pitch from a company domain is cold-outreach.
+
+
+      ---
+      Email content:
+      {email_content}
+
+      ---
+      CRITICAL RULES
+      1. ONLY use EXACT one of the 5 categories: transaction, newsletter, marketing, cold-outreach, main
+      2. DO NOT invent new categories
+      3. If unsure, choose the closest match from the 5 categories above
+
+
+      Respond ONLY with valid JSON:
+      {{
+          "category": "<category>", // MUST be exactly: transaction, newsletter, marketing, cold-outreach, or main
+          "explanation": <a few words explaining the choice>"
+      }}
+
   load:
     category_tab_map:
       transaction: updates
       newsletter: forums
       marketing: updates
       main: primary
+    # cold-outreach gets its own label and is pulled out of the inbox entirely
+    # (apply_label + archive), so recruiter/sales spam stops competing with real mail.
+    # Overrides default_actions for this category only.
     category_actions:
       cold-outreach: [apply_label, archive]
     default_actions: [apply_label, apply_category_tab]

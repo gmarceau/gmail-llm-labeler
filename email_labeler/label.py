@@ -1,7 +1,5 @@
 """'label': classify mail read from notmuch, as notmuch tag --batch lines.
 
-The new path, beside the old pipeline (bead gmail-llm-labeler-cdj.4):
-
     notmuch_mail.search -> classify.classify_email (sender rule, else the LLM)
     -> the load settings' actions -> tag_lines.render
 
@@ -30,13 +28,14 @@ from typing import List, Mapping, Optional, Protocol, Sequence, TextIO, Tuple
 from plumbum import local
 
 from . import openrouter_backend
-from .classify import classify_email
+from .classify import EmailRecord, classify_email
 from .config import ConfigError, get_default_log_dir
 from .errors import CLIError
 from .label_config import LabelConfig, LabelPaths
+from .llm_backend import LLMBackend
 from .llm_service import LLMService
 from .notmuch_mail import apply, search
-from .pipeline.base import EmailRecord
+from .ollama_backend import OllamaBackend
 from .tag_lines import TagDecision, render
 
 logger = logging.getLogger(__name__)
@@ -68,8 +67,8 @@ def exclude_done(query: str, categories: Sequence[str]) -> str:
 
 
 class LoadSettings(Protocol):
-    """The load settings decision_for reads. Both LabelLoad and the old
-    pipeline's LoadConfig have these (read-only here, so lists and tuples fit)."""
+    """The load settings decision_for reads (LabelLoad; read-only here, so
+    lists and tuples fit)."""
 
     @property
     def category_actions(self) -> Mapping[str, Sequence[str]]: ...
@@ -82,7 +81,7 @@ class LoadSettings(Protocol):
 def decision_for(
     message_id: str, subject: str, category: str, source: str, load: LoadSettings
 ) -> TagDecision:
-    """The tag changes for a category, from the load settings (as the old load stage).
+    """The tag changes for a category, from the load settings.
 
     The category tag is always added: it is what marks a message as done.
     LabelConfig already rejects unknown actions at load; the check here
@@ -104,12 +103,22 @@ def decision_for(
     )
 
 
-def _log_path(value: Optional[str], default_name: str) -> str:
-    """A log path from the paths: block, absolute, its directory created.
-    Unset, it is default_name in the default log directory; no env var is read."""
+LLM_LOG_NAME = "llm_interactions.json"
+ERROR_LOG_NAME = "categorization_errors.log"
+
+
+def log_path(value: Optional[str], default_name: str) -> str:
+    """A log path from the paths: block, absolute. Unset, it is default_name
+    in the default log directory; no env var is read."""
     path = local.path(value) if value else local.path(str(get_default_log_dir())) / default_name
-    path.dirname.mkdir()
     return str(path)
+
+
+def _log_path(value: Optional[str], default_name: str) -> str:
+    """log_path, its directory created."""
+    path = log_path(value, default_name)
+    local.path(path).dirname.mkdir()
+    return path
 
 
 def make_llm(
@@ -117,19 +126,24 @@ def make_llm(
 ) -> LLMService:
     """The LLM service for the config. paths (the same file's paths: block)
     says where its logs go, a log it leaves unset going to the default log
-    directory. Without paths, the logs go to llm_service's import-time
-    defaults.
+    directory.
 
-    backend is the --backend flag: ollama (transform.model), or openrouter
-    (transform.openrouter's model and key file). Only the flag picks
-    openrouter; the config cannot (label_config.ON_DEMAND_ERROR).
+    backend is the --backend flag: ollama (transform.model at
+    transform.ollama_base_url), or openrouter (transform.openrouter's model
+    and key file). Only the flag picks openrouter; the config cannot
+    (label_config.ON_DEMAND_ERROR).
     """
     if backend not in BACKENDS:
         raise ValueError(f"unknown backend {backend!r}: expected one of {list(BACKENDS)}")
     t = config.transform
-    remote = None
-    if backend == "openrouter":
-        remote = openrouter_backend.OpenRouterBackend(
+    paths = paths or LabelPaths()
+    chosen: LLMBackend
+    if backend == "ollama":
+        chosen = OllamaBackend(
+            model=t.model, temperature=t.temperature, timeout=t.timeout, base_url=t.ollama_base_url
+        )
+    else:
+        chosen = openrouter_backend.OpenRouterBackend(
             model=t.openrouter.model,
             key_file=t.openrouter.key_file,
             temperature=t.temperature,
@@ -140,18 +154,14 @@ def make_llm(
     return LLMService(
         categories=list(t.categories),
         max_content_length=t.max_content_length,
-        service=t.llm_service,
-        model=t.model,
         gpt_oss_reasoning=t.gpt_oss_reasoning,
         temperature=t.temperature,
         timeout=t.timeout,
         system_prompt=t.system_prompt,
         user_prompt=t.user_prompt,
-        llm_log_file=_log_path(paths.llm_log_file, "llm_interactions.json") if paths else None,
-        error_log_file=(
-            _log_path(paths.error_log_file, "categorization_errors.log") if paths else None
-        ),
-        backend=remote,
+        llm_log_file=_log_path(paths.llm_log_file, LLM_LOG_NAME),
+        error_log_file=_log_path(paths.error_log_file, ERROR_LOG_NAME),
+        backend=chosen,
     )
 
 

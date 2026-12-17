@@ -4,13 +4,16 @@ import logging
 import os
 import shutil
 import time
-from typing import Sequence
+from typing import Optional, Sequence
 
 import httpx
 from plumbum import local
 
-from .config import OLLAMA_BASE_URL
 from .llm_backend import ChatMessage, category_schema
+
+# Where ollama listens when the config sets no transform.ollama_base_url. It
+# ends in /v1 (the OpenAI-compat path); the native API sits at the root.
+OLLAMA_BASE_URL = "http://localhost:11434/v1"
 
 # Response budget per request (ollama num_predict).
 MAX_TOKENS = 500
@@ -56,10 +59,10 @@ def _resolve_ollama_binary() -> str:
     )
 
 
-def _server_url() -> str:
-    """config.OLLAMA_BASE_URL ends in /v1 (the OpenAI-compat path); the native
-    API sits at the root. Read at call time so tests can point it elsewhere."""
-    return OLLAMA_BASE_URL.replace("/v1", "")
+def _server_url(base_url: Optional[str] = None) -> str:
+    """The native API root for base_url (default OLLAMA_BASE_URL, read at call
+    time so tests can point it elsewhere): the URL minus its /v1."""
+    return (base_url or OLLAMA_BASE_URL).replace("/v1", "")
 
 
 def num_ctx(messages: Sequence[ChatMessage]) -> int:
@@ -90,15 +93,19 @@ class OllamaBackend:
 
     name = "ollama"
 
-    def __init__(self, model: str, temperature: float, timeout: int) -> None:
+    def __init__(
+        self, model: str, temperature: float, timeout: int, base_url: Optional[str] = None
+    ) -> None:
+        """base_url: transform.ollama_base_url; None means OLLAMA_BASE_URL."""
         self.model = model
         self.temperature = temperature
         self.timeout = timeout
+        self.base_url = base_url
 
     def ensure_running(self) -> None:
         """Start ollama serve if it's not already reachable."""
         try:
-            httpx.get(_server_url(), timeout=2)
+            httpx.get(_server_url(self.base_url), timeout=2)
             return  # Already running
         except Exception:
             pass
@@ -110,7 +117,7 @@ class OllamaBackend:
         for _ in range(20):
             time.sleep(0.5)
             try:
-                httpx.get(_server_url(), timeout=1)
+                httpx.get(_server_url(self.base_url), timeout=1)
                 logging.info("Ollama started successfully.")
                 return
             except Exception:
@@ -135,7 +142,7 @@ class OllamaBackend:
         """
         self.ensure_running()
         response = httpx.post(
-            url=_server_url() + "/api/chat",
+            url=_server_url(self.base_url) + "/api/chat",
             json={
                 "model": self.model,
                 "messages": list(messages),

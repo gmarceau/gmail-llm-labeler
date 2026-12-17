@@ -18,8 +18,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 import pytest
 import yaml
 
-from email_labeler.gmail_utils import extract_domain
-from email_labeler.pipeline import cli
+from email_labeler import cli
 from tests.helpers.corpus import (
     LIEER_ACCOUNT,
     CorpusMessage,
@@ -36,37 +35,13 @@ MP = pytest.MonkeyPatch
 Cap = pytest.CaptureFixture[str]
 
 
-class TestExtractDomain:
-    def test_plain_address(self) -> None:
-        assert extract_domain("alice@example.com") == "example.com"
-
-    def test_display_name_angle_brackets(self) -> None:
-        assert extract_domain("Alice Smith <alice@example.com>") == "example.com"
-
-    def test_uppercase_normalized(self) -> None:
-        assert extract_domain("News@Mail.Substack.COM") == "substack.com"
-
-    def test_subdomain_stripped_to_registered_domain(self) -> None:
-        assert extract_domain("news@mail.substack.com") == "substack.com"
-
-    def test_no_at_sign(self) -> None:
-        assert extract_domain("nodomain") == ""
-
-    def test_empty_string(self) -> None:
-        assert extract_domain("") == ""
-
-    def test_trailing_bracket_without_space(self) -> None:
-        # Malformed address (trailing > without <) is not valid RFC 2822; parseaddr returns ""
-        assert extract_domain("no-reply@updates.example.com>") == ""
-
-
 # --------------------------------------------------------------- helpers
 
 
 def run_cli(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], *args: str
 ) -> Tuple[int, str, str]:
-    monkeypatch.setattr(sys, "argv", ["gmail-pipeline", *args])
+    monkeypatch.setattr(sys, "argv", ["gmail-llm", *args])
     code = cli.main()
     captured = capsys.readouterr()
     return code, captured.out, captured.err

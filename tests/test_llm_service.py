@@ -9,21 +9,34 @@ from email_labeler import llm_service as llm_service_module
 from email_labeler import ollama_backend as ollama_backend_module
 from email_labeler.llm_service import LLMCategorizationError, LLMService
 from email_labeler.ollama_backend import OllamaBackend, num_ctx
-from email_labeler.pipeline.config import TransformConfig
 
 # Test categories for all tests
 TEST_CATEGORIES = ["Marketing", "Work", "Personal", "Bills", "Newsletters", "Other"]
 TEST_MAX_CONTENT_LENGTH = 2000
 
 
-def read_error_log():
-    """Read the categorization error log for the current test.
+_error_log = ""
 
-    The autouse isolate_llm_logs fixture (conftest) redirects
-    email_labeler.llm_service.ERROR_LOG_FILE to a per-test tmp file, so read
-    the module attribute — not a hardcoded path — to pick the redirect up.
-    """
-    with open(llm_service_module.ERROR_LOG_FILE) as f:
+
+@pytest.fixture(autouse=True)
+def llm_logs_in_tmp_path(tmp_path, monkeypatch):
+    """Give every LLMService built here per-test log files, unless the test
+    names its own: LLMService writes a log only when it is given its path."""
+    global _error_log
+    _error_log = str(tmp_path / "categorization_errors.log")
+    original = LLMService.__init__
+
+    def init(self, *args, **kwargs):
+        kwargs.setdefault("llm_log_file", str(tmp_path / "llm_interactions.json"))
+        kwargs.setdefault("error_log_file", _error_log)
+        original(self, *args, **kwargs)
+
+    monkeypatch.setattr(LLMService, "__init__", init)
+
+
+def read_error_log():
+    """Read the categorization error log for the current test."""
+    with open(_error_log) as f:
         return [json.loads(line) for line in f if line.strip()]
 
 
@@ -394,12 +407,10 @@ class TestLLMService:
             max_content_length=TEST_MAX_CONTENT_LENGTH,
             llm_client=mock_openai_client,
             model="gpt-3.5-turbo",
+            llm_log_file="/tmp/test.log",
         )
 
-        with (
-            patch("builtins.open", create=True) as mock_open,
-            patch("email_labeler.llm_service.LLM_LOG_FILE", "/tmp/test.log"),
-        ):
+        with patch("builtins.open", create=True) as mock_open:
             # Test the _log_interaction method
             llm_service._log_interaction(1.0, 2.5, '{"category": "Work"}', "Subject: Test\nFrom: a@b.com")
 
@@ -666,13 +677,12 @@ class TestClientTimeout:
 
     A scheduled run whose LLM call never returned hung for 27 days in select()
     on a socket — no client may be constructed without a timeout again. The
-    timeout source is TransformConfig.timeout (the yaml transform.timeout knob),
-    passed the same way the pipeline passes it.
+    timeout source is the config's transform.timeout, passed the way
+    label.make_llm passes it.
     """
 
     def test_openai_client_timeout_from_transform_config(self):
-        """The openai-path client is constructed with timeout=TransformConfig.timeout."""
-        config = TransformConfig(llm_service="openai", timeout=120)
+        """The openai-path client is constructed with the transform.timeout."""
         with (
             patch("email_labeler.llm_service.OPENAI_API_KEY", "test-key"),
             patch("email_labeler.llm_service.OpenAI") as mock_openai,
@@ -680,8 +690,8 @@ class TestClientTimeout:
             LLMService(
                 categories=TEST_CATEGORIES,
                 max_content_length=TEST_MAX_CONTENT_LENGTH,
-                service=config.llm_service,
-                timeout=config.timeout,
+                service="openai",
+                timeout=120,
             )
 
         mock_openai.assert_called_once_with(api_key="test-key", timeout=120)
@@ -799,8 +809,7 @@ class TestOllamaNumCtx:
         assert "ollama returned 500" in entries[0]["error"]
 
     def test_ollama_request_timeout_from_transform_config(self):
-        """The ollama native request carries timeout=TransformConfig.timeout."""
-        config = TransformConfig(llm_service="ollama", timeout=120)
+        """The ollama native request carries the transform.timeout."""
         with (
             patch.object(OllamaBackend, "ensure_running"),
             patch("email_labeler.ollama_backend.httpx.post") as mock_post,
@@ -808,8 +817,8 @@ class TestOllamaNumCtx:
             service = LLMService(
                 categories=TEST_CATEGORIES,
                 max_content_length=TEST_MAX_CONTENT_LENGTH,
-                service=config.llm_service,
-                timeout=config.timeout,
+                service="ollama",
+                timeout=120,
             )
             mock_post.return_value.json.return_value = {
                 "message": {"content": '{"category": "Work", "explanation": "ok"}'}
@@ -820,7 +829,6 @@ class TestOllamaNumCtx:
 
     def test_lazy_init_applies_timeout_on_first_use(self):
         """lazy_init defers client construction, but the deferred one still times out."""
-        config = TransformConfig(llm_service="openai", timeout=120)
         with (
             patch("email_labeler.llm_service.OPENAI_API_KEY", "test-key"),
             patch("email_labeler.llm_service.OpenAI") as mock_openai,
@@ -828,8 +836,8 @@ class TestOllamaNumCtx:
             service = LLMService(
                 categories=TEST_CATEGORIES,
                 max_content_length=TEST_MAX_CONTENT_LENGTH,
-                service=config.llm_service,
-                timeout=config.timeout,
+                service="openai",
+                timeout=120,
                 lazy_init=True,
             )
             assert service.llm_client is None

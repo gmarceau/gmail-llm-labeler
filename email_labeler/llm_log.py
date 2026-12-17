@@ -6,9 +6,12 @@ valid JSON or JSONL as a whole; they need an incremental raw_decode
 walk (see llm_service._log_interaction and _log_error, the writers).
 
 Production records are told from test-suite pollution structurally:
-pipeline prompts always start with the "Subject: " line built by
-TransformStage._build_email_content, while test fixtures pass bare
-strings like "Test email".
+real prompts always start with the "Subject: " line built by
+classify.build_email_content, while test fixtures pass bare strings like
+"Test email".
+
+The log files are the label config's paths: (--config FILE, or the config/
+cascade), unless --log / --errors-log name them.
 
 Bare invocation (no subcommand) dumps every record as one enriched
 JSON line — pipe to yq/jq/grep for ad-hoc analysis; every filter
@@ -27,10 +30,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from .config import ERROR_LOG_FILE, LLM_LOG_FILE
+from .label import ERROR_LOG_NAME, LLM_LOG_NAME, log_path
+from .label_config import load_label_file
 
 PRODUCTION_PREFIX = "Subject: "
-RUN_GAP_MINUTES = 15  # calls within one pipeline run are at most minutes apart
+RUN_GAP_MINUTES = 15  # calls within one run are at most minutes apart
 
 
 class Record:
@@ -173,7 +177,7 @@ def _duration_line(run: List[Record]) -> str:
 
 
 def _selected_records(args: argparse.Namespace) -> List[Record]:
-    path = args.errors_log if getattr(args, "errors", False) else args.log
+    path = _log_file(args, errors=getattr(args, "errors", False))
     records = load_records(path)
     if args.since:
         records = [r for r in records if r.time >= args.since]
@@ -241,6 +245,18 @@ def cmd_show(args: argparse.Namespace) -> int:
     return 0
 
 
+def _log_file(args: argparse.Namespace, errors: bool) -> str:
+    """The log to read: --errors-log / --log when given, else the label
+    config's paths: (read only then, so a named log needs no config)."""
+    named: Optional[str] = args.errors_log if errors else args.log
+    if named is not None:
+        return named
+    paths = load_label_file(args.config).paths
+    if errors:
+        return log_path(paths.error_log_file, ERROR_LOG_NAME)
+    return log_path(paths.llm_log_file, LLM_LOG_NAME)
+
+
 def _parse_since(value: str) -> datetime:
     try:
         return datetime.fromisoformat(value)
@@ -252,14 +268,20 @@ def _parse_since(value: str) -> datetime:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="llm-log",
+        prog="gmail-llm llm-log",
         description="Read-only analysis of the LLM interaction and error logs.",
     )
     parser.add_argument(
-        "--log", default=LLM_LOG_FILE, help="interaction log file (default: %(default)s)"
+        "--config", "-c", default=None,
+        help="the 'label' config whose paths: name the logs "
+        "(default: config/default.yml + config/local.yml)",
     )
     parser.add_argument(
-        "--errors-log", default=ERROR_LOG_FILE, help="error log file (default: %(default)s)"
+        "--log", default=None, help="interaction log file (default: the config's llm_log_file)"
+    )
+    parser.add_argument(
+        "--errors-log", default=None,
+        help="error log file (default: the config's error_log_file)",
     )
     sub = parser.add_subparsers(dest="command")
 
@@ -313,12 +335,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         args.real = False
         args.test = False
     try:
-        return args.func(args)
+        code: int = args.func(args)
+        return code
     except BrokenPipeError:
         # Downstream (head/grep/yq) closed the pipe — exit quietly.
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

@@ -82,7 +82,7 @@ class FakeLLMServer:
 
     @property
     def ollama_base_url(self) -> str:
-        """In the form of config.OLLAMA_BASE_URL (which ends in /v1)."""
+        """In the form of ollama_backend.OLLAMA_BASE_URL (which ends in /v1)."""
         return self.url + "/v1"
 
     @property

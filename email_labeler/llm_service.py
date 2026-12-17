@@ -8,11 +8,7 @@ from typing import Dict, List, Optional, Tuple
 
 from openai import OpenAI
 
-from .config import (
-    ERROR_LOG_FILE,
-    LLM_LOG_FILE,
-    OPENAI_API_KEY,
-)
+from .config import OPENAI_API_KEY
 from .llm_backend import ChatMessage, LLMBackend
 from .ollama_backend import OllamaBackend
 
@@ -44,11 +40,11 @@ Respond with a JSON object:
 }}"""
 
 
-# The two supported backends. Which one to call is pipeline config
-# (TransformConfig.llm_service -> LLMService(service=...)), not environment.
+# The two supported services. Which one to call is config
+# (transform.llm_service -> LLMService(service=...)), not environment.
 _SUPPORTED_SERVICES = ("openai", "ollama")
 
-# Model used when the caller doesn't pass one. The pipeline always passes
+# Model used when the caller doesn't pass one. label always passes
 # config.transform.model; these defaults only serve standalone LLMService use.
 _DEFAULT_MODELS = {"openai": "gpt-4o-mini", "ollama": "llama3.1"}
 
@@ -94,24 +90,22 @@ class LLMService:
                 one). If not provided, creates one at init (or at first use,
                 if lazy).
             model: Optional model name. If not provided, uses the per-service
-                default — the pipeline always passes config.transform.model.
+                default — label always passes config.transform.model.
             service: Which backend to call: "openai" or "ollama" (case-insensitive).
-                Authoritative — comes from TransformConfig.llm_service in the pipeline.
+                Authoritative — comes from transform.llm_service in the config.
             gpt_oss_reasoning: Reasoning-effort level ("low"/"medium"/"high") rendered
                 into the default gpt-oss system prompt; unused with a custom
-                system_prompt. Mirrors TransformConfig.gpt_oss_reasoning.
+                system_prompt. Mirrors transform.gpt_oss_reasoning.
             lazy_init: If True, delay LLM client initialization until first use.
             system_prompt: Optional custom system prompt with template support.
             user_prompt: Optional custom user prompt with template support.
             temperature: Sampling temperature.
             timeout: Request timeout (seconds) for the constructed client — a hung
-                call fails fast instead of parking the pipeline forever. Mirrors the
-                TransformConfig.timeout default; the pipeline always passes the
-                config value.
+                call fails fast instead of parking the run forever. Mirrors the
+                transform.timeout default; label always passes the config value.
             llm_log_file, error_log_file: Where to append the interaction and
-                error logs. None means config.py's LLM_LOG_FILE/ERROR_LOG_FILE,
-                which come from the CONFIG_FILE env var at import; a command
-                with its own --config passes that file's paths here.
+                error logs (label.make_llm passes the config's paths). None:
+                that log is not written.
             backend: A backend to send the requests to. When given, service
                 and model are ignored and come from the backend.
         """
@@ -338,7 +332,9 @@ class LLMService:
             "response": response,
             "processed_email": email_content,
         }
-        with open(self.llm_log_file or LLM_LOG_FILE, "a") as f:
+        if self.llm_log_file is None:
+            return
+        with open(self.llm_log_file, "a") as f:
             f.write(json.dumps(log_entry, indent=2) + "\n")
 
     def _log_error(self, email_content: str, error: str):
@@ -349,5 +345,7 @@ class LLMService:
             "error": error,
             "email_preview": email_content[:500] if email_content else "No content",
         }
-        with open(self.error_log_file or ERROR_LOG_FILE, "a") as f:
+        if self.error_log_file is None:
+            return
+        with open(self.error_log_file, "a") as f:
             f.write(json.dumps(error_entry) + "\n")

@@ -1,12 +1,8 @@
 # Configuration Guide
 
-## The notmuch tool: the config of `label`
+## The config of `gmail-llm`
 
-This part covers the new tool, which reads mail through notmuch. The legacy
-parts below it (from "Quick Start" on) are removed at the cutover (bead
-gmail-llm-labeler-9fs.2).
-
-`label` takes all its settings from the one file given with `--config`,
+`gmail-llm label` (and `review-senders`, `validate-config`, `llm-log`) takes all its settings from the one file given with `--config`,
 read alone. Without `--config` it reads `config/default.yml` (in the repo)
 with `config/local.yml` (gitignored, optional) merged over it: a mapping in
 `local.yml` merges key by key, any other value replaces the default. Put your
@@ -22,7 +18,7 @@ here, a value of the wrong type or a missing required value stops the command
 with exit code 2. Check a file without running anything:
 
 ```bash
-venv/bin/python -m email_labeler.pipeline.cli validate-config examples/label.yaml
+venv/bin/gmail-llm validate-config examples/label.yaml
 ```
 
 It prints `✓ Configuration file is valid: examples/label.yaml` and a short
@@ -61,6 +57,7 @@ The file has two top-level blocks: `pipeline` (required) and `paths`
 |-----|---------|---------|
 | `llm_service` | `ollama` | The LLM backend of the file. `ollama` is the only value; `openrouter` is refused (see `transform.openrouter` below). |
 | `model` | required | The ollama model name, for example `qwen2.5:7b`. |
+| `ollama_base_url` | `http://localhost:11434/v1` | Where ollama listens. Write `${OLLAMA_BASE_URL}` to take it from the environment. |
 | `openrouter.model` | `z-ai/glm-5.3-flash` | The model `--backend openrouter` asks, as an OpenRouter slug. |
 | `openrouter.key_file` | `~/.config/eca/openrouter.key` | The file that holds the OpenRouter API key. The path, never the key. |
 | `categories` | required | The category names, at least one. The LLM picks one of them, and its name is the tag. |
@@ -104,8 +101,9 @@ that is not in `transform.categories`.
 The env vars `LLM_LOG_FILE` and `ERROR_LOG_FILE` are not read by `label`;
 write `llm_log_file: ${LLM_LOG_FILE}` to take a path from the environment.
 `sender_rules_file` is relative to the file given with `--config`, or to
-`config/` without one. The env var `OLLAMA_BASE_URL` says where ollama is (default
-`http://localhost:11434/v1`).
+`config/` without one. `config/default.yml` points at `../sender_rules.yaml`
+(gitignored: it holds real addresses), so without `--config` the command
+fails until that file exists; an empty file is fine.
 
 ### `extract.lieer_maildir`
 
@@ -157,7 +155,7 @@ message it classifies is sent there. USAGE_GUIDE.md lists what is sent.
 The config cannot choose openrouter. Only the flag does, for one run:
 
 ```bash
-venv/bin/python -m email_labeler.pipeline.cli label --config examples/label.yaml --dry-run --backend openrouter
+venv/bin/gmail-llm label --config examples/label.yaml --dry-run --backend openrouter
 ```
 
 This is on purpose. A remote model reads your mail only when you start the
@@ -209,7 +207,7 @@ the sender rules, `llm_body_mode`, `escalation` and the two prompts.
 
 ### Removed keys
 
-The legacy pipeline's config had keys that `label` does not use. A file that
+The old pipeline's config had keys that `label` does not use. A file that
 still has one is refused. The error names each such key in the file, with
 what to do instead (USAGE_GUIDE.md shows an example). Delete the key.
 
@@ -230,127 +228,16 @@ what to do instead (USAGE_GUIDE.md shows an example). Delete the key.
 | `pipeline.load.apply_labels` | Nothing. The category tag is always written: it marks a message done. |
 | `pipeline.load.create_missing_labels` | Nothing. notmuch tags need no creating. |
 
-The legacy command `run` still reads the legacy file, with these keys, until
-the cutover.
 
 ---
 
-## Quick Start
+## Environment and secrets
 
-The simplest way to use Gmail LLM Labeler is to just run it - files are automatically stored in the right place for your operating system:
+The config is the only settings source: no `.env` file and no environment
+variable is read, except through `${VAR}` in the file. Paths default to
+`~/.local/share/gmail-llm-labeler/` (`%LOCALAPPDATA%/gmail-llm-labeler/` on
+Windows).
 
-```bash
-gmail-pipeline run
-```
-
-**Default data locations:**
-- Linux/Mac: `~/.local/share/gmail-llm-labeler/`
-- Windows: `%LOCALAPPDATA%/gmail-llm-labeler/`
-
-## Customizing File Locations
-
-If you want to store files in a specific location, you have two options:
-
-### Option 1: Environment Variables (Simple)
-
-Create a `.env` file:
-
-```bash
-# Store everything in project directory
-DATABASE_FILE=./email_pipeline.db
-LLM_LOG_FILE=./llm_interactions.jsonl
-ERROR_LOG_FILE=./categorization_errors.log
-```
-
-### Option 2: YAML Config File (Recommended)
-
-Use a config file for all your settings:
-
-```bash
-# Run with config
-gmail-pipeline run --config examples/pipeline_config_local.yaml
-```
-
-Example `config.yaml`:
-
-```yaml
-# File locations (optional - uses defaults if not specified)
-paths:
-  database_file: ./email_pipeline.db
-  llm_log_file: ./llm_interactions.jsonl
-  error_log_file: ./categorization_errors.log
-
-# Pipeline settings
-pipeline:
-  extract:
-    source: gmail
-    gmail_query: "is:unread"
-    max_results: 100
-
-  transform:
-    llm_service: ollama
-    model: gpt-oss:20b
-    categories:
-      - "Marketing"
-      - "Response Needed / High Priority"
-      - "Bills"
-      - "Personal"
-      - "Other"
-
-  load:
-    apply_labels: true
-    create_missing_labels: true
-```
-
-See [`examples/pipeline_config_local.yaml`](../examples/pipeline_config_local.yaml) for a complete example.
-
-## Configuration Priority
-
-When you set the same value in multiple places:
-
-1. **Environment Variables** (highest priority)
-2. **YAML Config File**
-3. **Default Values** (lowest priority)
-
-Example: If `DATABASE_FILE` is set in both `.env` and `config.yaml`, the `.env` value wins.
-
-## Available Environment Variables
-
-### File Paths
-- `DATABASE_FILE` - SQLite database for email tracking
-- `LLM_LOG_FILE` - Log of LLM API interactions
-- `ERROR_LOG_FILE` - Error logs
-- `TEST_OUTPUT_FILE` - Test results output
-- `TEST_SUMMARY_FILE` - Test summary JSON
-
-### API Configuration
-- `OPENAI_API_KEY` - OpenAI API key (if using OpenAI)
-- `OLLAMA_BASE_URL` - Ollama endpoint (default: `http://localhost:11434/v1`)
-- `GOOGLE_CLIENT_ID` - Gmail API client ID
-- `GOOGLE_CLIENT_SECRET` - Gmail API client secret
-
-Which LLM backend and model to call is pipeline config, not environment: the
-yaml `transform:` block's `llm_service`, `model`, and `gpt_oss_reasoning` are
-authoritative. The `LLM_SERVICE`, `OPENAI_MODEL`, `OLLAMA_MODEL`, and
-`GPT_OSS_REASONING` env vars are only read when running without a config file
-(the `from_env` fallback).
-
-## Security Notes
-
-- Never commit `.env`, `credentials.json`, or `token.json` to version control
-- The `.gitignore` file already excludes these files
-- Database and log files may contain your email content - keep them secure
-
-## Checking Your Configuration
-
-To see what paths are being used:
-
-```bash
-python -c "from email_labeler.config import _path_config; import json; print(json.dumps(_path_config.to_dict(), indent=2))"
-```
-
-Or validate your YAML config:
-
-```bash
-gmail-pipeline validate-config my_config.yaml
-```
+- Never commit `sender_rules.yaml`, `credentials.json` or `token.json`;
+  `.gitignore` excludes them.
+- The LLM logs hold message text: keep them private.

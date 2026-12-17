@@ -8,18 +8,14 @@ strip_html.
 
 The caller passes in what does I/O: `categorize` (content -> (category,
 explanation), the LLM call), and optionally `strip` (HTML -> text, defaults to
-strip_html) and `count` (a metric name -> None hook, called at the moments the
-old TransformStage incremented its metrics).
-
-The old TransformStage delegates here until the cutover, so its tests keep
-guarding this code.
+strip_html).
 """
 
 from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable, Dict, Mapping, Protocol, Sequence, Tuple
 
 from bs4 import BeautifulSoup
@@ -39,6 +35,7 @@ __all__ = [
     "BASE_CONFIDENCE",
     "ClassifySettings",
     "Decision",
+    "EmailRecord",
     "EscalationSettings",
     "Mail",
     "build_email_content",
@@ -58,6 +55,19 @@ __all__ = [
     "strip_html",
     "strip_reply_prefix",
 ]
+
+
+@dataclass(kw_only=True)
+class EmailRecord:
+    """One message as read from notmuch (see label.run)."""
+
+    id: str
+    subject: str
+    sender: str
+    content: str
+    received_date: str
+    headers: Dict[str, str] = field(default_factory=dict)
+    has_unsubscribe: bool = False
 
 
 class Mail(Protocol):
@@ -80,9 +90,8 @@ class EscalationSettings(Protocol):
 
 
 class ClassifySettings(Protocol):
-    """The transform settings classification reads. Both the old pipeline's
-    TransformConfig and label's LabelTransform have these (read-only here, so
-    a frozen model and a list or a tuple all fit)."""
+    """The transform settings classification reads (label's LabelTransform;
+    read-only here, so a frozen model and a list or a tuple all fit)."""
 
     @property
     def categories(self) -> Sequence[str]: ...
@@ -102,7 +111,6 @@ class ClassifySettings(Protocol):
 
 Categorize = Callable[[str], Tuple[str, str]]
 Strip = Callable[[str], str]
-Count = Callable[[str], None]
 
 
 @dataclass(frozen=True)
@@ -117,10 +125,6 @@ class Decision:
     explanation: str
     confidence: float
     source: str
-
-
-def _no_count(name: str) -> None:
-    pass
 
 
 def strip_html(html_content: str) -> str:
@@ -172,23 +176,13 @@ def classify_email(
     categorize: Categorize,
     *,
     strip: Strip = strip_html,
-    count: Count = _no_count,
 ) -> Decision:
-    """Categorize one message: sender rule first, else the LLM, with escalation.
-
-    `count` is called with "transform_sender_shortcut", "transform_llm_calls",
-    "transform_signals_injected" and "transform_escalation_second_pass" just
-    before the step they count, so a failing LLM call is still counted.
-    """
+    """Categorize one message: sender rule first, else the LLM, with escalation."""
     shortcut = sender_shortcut(email.sender, config)
     if shortcut is not None:
-        count("transform_sender_shortcut")
         return shortcut
-    count("transform_llm_calls")
 
-    email_content, signals_injected = build_email_content(email, config, strip=strip)
-    if signals_injected:
-        count("transform_signals_injected")
+    email_content = build_email_content(email, config, strip=strip)
 
     source = "llm"
     category, explanation = categorize(email_content)
@@ -200,11 +194,9 @@ def classify_email(
     # hardcoded by design: this gate is coupled to the configured category
     # naming, so renaming the category means updating this trigger too.
     if category == "main" and should_escalate(email, config, strip=strip):
-        count("transform_escalation_second_pass")
-        # The second pass rebuilds content directly; its signals flag is
-        # discarded — the block is identical to the first pass's, and the
-        # metric counts one injection per email.
-        escalated_content, _ = build_email_content(
+        # The second pass rebuilds the content with the body head; its
+        # Signals block is the same as the first pass's.
+        escalated_content = build_email_content(
             email,
             config,
             body_mode="head",
@@ -271,16 +263,12 @@ def build_email_content(
     body_head_lines: int | None = None,
     *,
     strip: Strip = strip_html,
-) -> Tuple[str, bool]:
+) -> str:
     """Build the LLM input: header-first (no fixed rules — the LLM judges from
     headers directly), with body inclusion gated by llm_body_mode.
 
     For header-poor mail a compact "Signals:" block of deterministic facts is
     appended (advisory only — the LLM still judges). See build_signals.
-
-    Returns (content, signals_injected): the flag is True when a Signals
-    block was appended — a real flag rather than text-sniffing, so literal
-    "Signals (" text in the email itself cannot fake a count.
 
     `body_mode`/`body_head_lines` override the configured llm_body_mode for a
     single call (used by escalation's second pass, which forces "head").
@@ -305,7 +293,7 @@ def build_email_content(
 
     if body:
         email_content += f"\n\n{body}"
-    return email_content, bool(signals_block)
+    return email_content
 
 
 def is_ruled_or_personal_sender(sender: str, config: ClassifySettings) -> bool:

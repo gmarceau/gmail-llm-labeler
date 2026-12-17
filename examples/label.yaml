@@ -1,7 +1,7 @@
 # A small config for 'label' (the notmuch tool).
 #
-#   venv/bin/python -m email_labeler.pipeline.cli label --config examples/label.yaml --dry-run
-#   venv/bin/python -m email_labeler.pipeline.cli label --config examples/label.yaml
+#   venv/bin/gmail-llm label --config examples/label.yaml --dry-run
+#   venv/bin/gmail-llm label --config examples/label.yaml
 #
 # The command reads mail through notmuch, asks the LLM for a category, and
 # writes the tags with notmuch. With --dry-run it only prints them.

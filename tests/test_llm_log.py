@@ -7,15 +7,16 @@ import unittest
 from contextlib import redirect_stdout
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from email_labeler import llm_log
 
 BASE_TS = datetime(2026, 10, 4, 11, 0, 0).timestamp()
 
 
-def _interaction(offset_seconds: float, **overrides) -> dict:
+def _interaction(offset_seconds: float, **overrides: Any) -> dict[str, Any]:
     """A log entry shaped like llm_service._log_interaction's output."""
-    entry = {
+    entry: dict[str, Any] = {
         "request_timestamp": BASE_TS + offset_seconds,
         "response_timestamp": BASE_TS + offset_seconds + 4,
         "duration": 4.0,
@@ -28,7 +29,7 @@ def _interaction(offset_seconds: float, **overrides) -> dict:
     return entry
 
 
-def _write_log(path: Path, entries: list) -> None:
+def _write_log(path: Path, entries: list[dict[str, Any]]) -> None:
     """Mimic the append-only writers: back-to-back JSON objects."""
     with open(path, "w") as f:
         for entry in entries:
@@ -36,14 +37,14 @@ def _write_log(path: Path, entries: list) -> None:
 
 
 class LogToolTestCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.dir = Path(self._tmp.name)
         self.log = self.dir / "llm_interactions.json"
         self.errors_log = self.dir / "categorization_errors.log"
 
-    def run_cli(self, argv: list) -> str:
+    def run_cli(self, argv: list[str]) -> str:
         out = io.StringIO()
         with redirect_stdout(out):
             code = llm_log.main(argv)
@@ -52,7 +53,7 @@ class LogToolTestCase(unittest.TestCase):
 
 
 class TestLoadRecords(LogToolTestCase):
-    def test_parses_back_to_back_json_objects(self):
+    def test_parses_back_to_back_json_objects(self) -> None:
         _write_log(
             self.log,
             [
@@ -69,30 +70,30 @@ class TestLoadRecords(LogToolTestCase):
              datetime(2026, 10, 4, 11, 2)],
         )
 
-    def test_missing_file_exits_with_message(self):
+    def test_missing_file_exits_with_message(self) -> None:
         with self.assertRaises(SystemExit) as ctx:
             llm_log.load_records(str(self.dir / "nope.json"))
         self.assertIn("not found", str(ctx.exception))
 
-    def test_malformed_json_reports_byte_offset(self):
+    def test_malformed_json_reports_byte_offset(self) -> None:
         self.log.write_text('{"request_timestamp": 1.0, "res')
         with self.assertRaises(SystemExit) as ctx:
             llm_log.load_records(str(self.log))
         self.assertIn("malformed JSON at byte", str(ctx.exception))
 
-    def test_non_object_record_exits(self):
+    def test_non_object_record_exits(self) -> None:
         self.log.write_text('[1, 2, 3]\n')
         with self.assertRaises(SystemExit) as ctx:
             llm_log.load_records(str(self.log))
         self.assertIn("non-object record", str(ctx.exception))
 
-    def test_record_without_timestamp_exits(self):
+    def test_record_without_timestamp_exits(self) -> None:
         _write_log(self.log, [{"model": "x"}])
         with self.assertRaises(SystemExit) as ctx:
             llm_log.load_records(str(self.log))
         self.assertIn("timestamp", str(ctx.exception))
 
-    def test_iso_timestamp_error_records_load(self):
+    def test_iso_timestamp_error_records_load(self) -> None:
         self.errors_log.write_text(
             json.dumps(
                 {
@@ -109,17 +110,17 @@ class TestLoadRecords(LogToolTestCase):
 
 
 class TestRecordClassification(LogToolTestCase):
-    def test_production_prompt_starts_with_subject_line(self):
+    def test_production_prompt_starts_with_subject_line(self) -> None:
         record = llm_log.Record(_interaction(0), datetime(2026, 10, 4))
         self.assertTrue(record.is_production)
 
-    def test_bare_test_content_is_pollution(self):
+    def test_bare_test_content_is_pollution(self) -> None:
         record = llm_log.Record(
             _interaction(0, processed_email="Test email"), datetime(2026, 10, 4)
         )
         self.assertFalse(record.is_production)
 
-    def test_error_records_classified_by_preview(self):
+    def test_error_records_classified_by_preview(self) -> None:
         real = llm_log.Record(
             {
                 "timestamp": "2026-10-05T00:00:00",
@@ -142,10 +143,10 @@ class TestRecordClassification(LogToolTestCase):
         self.assertFalse(junk.is_production)
         self.assertEqual(real.outcome, "boom")
 
-    def test_outcome_variants(self):
+    def test_outcome_variants(self) -> None:
         base = datetime(2026, 10, 4)
 
-        def outcome_for(**overrides):
+        def outcome_for(**overrides: Any) -> str:
             return llm_log.Record(_interaction(0, **overrides), base).outcome
 
         self.assertEqual(outcome_for(), "main")
@@ -156,7 +157,7 @@ class TestRecordClassification(LogToolTestCase):
         self.assertEqual(outcome_for(response='{"category": "cold-outreach"}'), "cold-outreach")
         self.assertEqual(outcome_for(response='{}'), "?")
 
-    def test_backend_and_first_line(self):
+    def test_backend_and_first_line(self) -> None:
         record = llm_log.Record(_interaction(0), datetime(2026, 10, 4))
         self.assertEqual(record.backend, "ollama/qwen2.5:7b")
         self.assertEqual(record.first_line, "Subject: Hello")
@@ -167,7 +168,7 @@ class TestRecordClassification(LogToolTestCase):
 
 
 class TestSplitRuns(unittest.TestCase):
-    def _records_at(self, offsets_minutes: list) -> list:
+    def _records_at(self, offsets_minutes: list[int]) -> list[llm_log.Record]:
         return [
             llm_log.Record(
                 _interaction(m * 60), datetime(2026, 10, 4) + timedelta(minutes=m)
@@ -175,20 +176,20 @@ class TestSplitRuns(unittest.TestCase):
             for m in offsets_minutes
         ]
 
-    def test_splits_on_gap(self):
+    def test_splits_on_gap(self) -> None:
         runs = llm_log.split_runs(self._records_at([0, 1, 30, 31]), gap_minutes=15)
         self.assertEqual([len(r) for r in runs], [2, 2])
 
-    def test_records_closer_than_gap_stay_together(self):
+    def test_records_closer_than_gap_stay_together(self) -> None:
         runs = llm_log.split_runs(self._records_at([0, 14, 28]), gap_minutes=15)
         self.assertEqual(len(runs), 1)
 
-    def test_empty_input(self):
+    def test_empty_input(self) -> None:
         self.assertEqual(llm_log.split_runs([]), [])
 
 
 class TestCli(LogToolTestCase):
-    def test_days_counts_real_vs_test_with_outcomes(self):
+    def test_days_counts_real_vs_test_with_outcomes(self) -> None:
         _write_log(
             self.log,
             [
@@ -202,12 +203,12 @@ class TestCli(LogToolTestCase):
         self.assertIn("2026-10-04  real=3  test=1", out)
         self.assertIn("main=1, marketing=1, EMPTY=1", out)
 
-    def test_days_empty_log_says_no_records(self):
+    def test_days_empty_log_says_no_records(self) -> None:
         _write_log(self.log, [])
         out = self.run_cli(["--log", str(self.log), "days"])
         self.assertEqual(out, "no records\n")
 
-    def test_days_errors_log(self):
+    def test_days_errors_log(self) -> None:
         self.errors_log.write_text(
             json.dumps(
                 {
@@ -232,7 +233,7 @@ class TestCli(LogToolTestCase):
         self.assertIn("2026-10-05  real=1  test=1", out)
         self.assertIn("boom=1", out)
 
-    def test_runs_summarize_production_runs_and_exclude_test_records(self):
+    def test_runs_summarize_production_runs_and_exclude_test_records(self) -> None:
         # Two production clusters (a gap of 20 min); test records interleaved.
         _write_log(
             self.log,
@@ -250,7 +251,7 @@ class TestCli(LogToolTestCase):
         self.assertIn("main=1, marketing=1", out)
         self.assertNotIn("Test email", out)
 
-    def test_runs_no_production_records(self):
+    def test_runs_no_production_records(self) -> None:
         _write_log(
             self.log,
             [_interaction(0, processed_email="Test email", model="gpt-3.5-turbo")],
@@ -258,7 +259,7 @@ class TestCli(LogToolTestCase):
         out = self.run_cli(["--log", str(self.log), "runs"])
         self.assertEqual(out, "no production records\n")
 
-    def test_show_one_line_per_record(self):
+    def test_show_one_line_per_record(self) -> None:
         _write_log(
             self.log,
             [
@@ -276,7 +277,7 @@ class TestCli(LogToolTestCase):
         self.assertIn("Subject: Hello", lines[0])
         self.assertIn("Test email", lines[1])
 
-    def test_show_real_and_test_filters(self):
+    def test_show_real_and_test_filters(self) -> None:
         _write_log(
             self.log,
             [
@@ -291,12 +292,12 @@ class TestCli(LogToolTestCase):
         self.assertIn("Test email", test_out)
         self.assertNotIn("Subject: Hello", test_out)
 
-    def test_show_full_dumps_json_objects(self):
+    def test_show_full_dumps_json_objects(self) -> None:
         _write_log(self.log, [_interaction(0)])
         out = self.run_cli(["--log", str(self.log), "show", "--full"])
         self.assertIn('"request_timestamp"', out)
 
-    def test_since_filter(self):
+    def test_since_filter(self) -> None:
         _write_log(
             self.log,
             [
@@ -310,7 +311,7 @@ class TestCli(LogToolTestCase):
         self.assertNotIn("11:00:00", out)
         self.assertIn("13:00:00", out)
 
-    def test_show_errors_log(self):
+    def test_show_errors_log(self) -> None:
         self.errors_log.write_text(
             json.dumps(
                 {
@@ -329,11 +330,11 @@ class TestCli(LogToolTestCase):
 
 
 class TestDump(LogToolTestCase):
-    def _dumped(self, argv: list) -> list:
+    def _dumped(self, argv: list[str]) -> list[dict[str, Any]]:
         out = self.run_cli(argv)
         return [json.loads(line) for line in out.splitlines()]
 
-    def test_bare_invocation_dumps_enriched_jsonl(self):
+    def test_bare_invocation_dumps_enriched_jsonl(self) -> None:
         _write_log(
             self.log,
             [
@@ -362,7 +363,7 @@ class TestDump(LogToolTestCase):
         self.assertFalse(records[1]["is_production"])
         self.assertEqual(records[1]["subject"], "Test email")
 
-    def test_dump_subcommand_honors_filters(self):
+    def test_dump_subcommand_honors_filters(self) -> None:
         _write_log(
             self.log,
             [
@@ -378,7 +379,7 @@ class TestDump(LogToolTestCase):
         since = self._dumped(["--log", str(self.log), "dump", "--since", "2026-10-04 12:00"])
         self.assertEqual(len(since), 1)
 
-    def test_dump_empty_and_unparseable_responses(self):
+    def test_dump_empty_and_unparseable_responses(self) -> None:
         _write_log(
             self.log,
             [

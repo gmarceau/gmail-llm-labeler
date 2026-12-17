@@ -6,7 +6,9 @@ import sqlite3
 from datetime import datetime
 from typing import Dict, List, Optional, Tuple
 
-from .config import DATABASE_FILE
+from .config import get_default_data_dir
+
+DATABASE_FILE = str(get_default_data_dir() / "email_pipeline.db")
 
 
 class EmailDatabase:

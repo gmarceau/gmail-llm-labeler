@@ -2,8 +2,9 @@
 
 The CLI main() runs on the throwaway notmuch database (tests/helpers/corpus.py)
 with the real LLMService calling the fake ollama server. It must print the
-notmuch tag --batch lines of tests/golden/dry_run.txt, agree with the old
-pipeline's decisions (tests/golden/decisions.json), and write no tag.
+notmuch tag --batch lines of tests/golden/dry_run.txt, agree with the golden
+record of the old pipeline's decisions (tests/golden/decisions.json, see
+tests/helpers/golden.py), and write no tag.
 
 To regenerate the golden dry-run file after a deliberate change:
     UPDATE_GOLDEN=1 venv/bin/python -m pytest --no-cov tests/test_label_dry_run.py
@@ -13,17 +14,16 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import Iterable, List, Tuple
+from typing import Any, Iterable, List, Tuple
 
 import pytest
 import yaml
 
-import email_labeler.llm_service as llm_service_module
-from email_labeler.pipeline import cli
+from email_labeler import cli
 from email_labeler.tag_lines import TagDecision, render
 from tests.helpers.corpus import CORPUS, NotmuchCorpus
 from tests.helpers.fake_llm import FakeLLMServer
-from tests.test_golden_decisions import GOLDEN_FILE
+from tests.helpers.golden import GOLDEN_FILE
 
 GOLDEN_DRY_RUN = Path(__file__).parent / "golden" / "dry_run.txt"
 
@@ -41,7 +41,7 @@ def run_cli_err(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], *args: str
 ) -> Tuple[int, str, str]:
     """Like run_cli, with stderr too: where the entry point prints a CLIError."""
-    monkeypatch.setattr(sys, "argv", ["gmail-pipeline", *args])
+    monkeypatch.setattr(sys, "argv", ["gmail-llm", *args])
     code = cli.main()
     captured = capsys.readouterr()
     return code, captured.out, captured.err
@@ -68,7 +68,7 @@ def test_label_dry_run_prints_the_golden_lines(
     assert ollama.unscripted == 0
 
 
-def test_label_dry_run_agrees_with_the_old_pipeline(
+def test_label_dry_run_agrees_with_the_golden_record(
     notmuch_db: NotmuchCorpus,
     ollama: FakeLLMServer,
     config_file: Path,
@@ -184,11 +184,12 @@ def test_llm_failure_skips_that_message_and_exits_1(
 def test_unknown_action_is_a_config_error() -> None:
     from email_labeler.config import ConfigError
     from email_labeler.label import decision_for
-    from email_labeler.pipeline.config import LoadConfig
+    from email_labeler.label_config import LabelLoad
 
     # LabelConfig rejects an unknown action at load (test_label_config.py);
-    # decision_for still guards a load built in code.
-    load = LoadConfig(category_actions={"main": ["apply_label", "teleport"]})
+    # decision_for still guards a load built in code, bypassing validation.
+    actions: Any = ("apply_label", "teleport")
+    load = LabelLoad.model_construct(category_actions={"main": actions})
     with pytest.raises(ConfigError, match="teleport"):
         decision_for("x@y", "s", "main", "llm", load)
 
@@ -201,16 +202,11 @@ def test_label_writes_the_llm_logs_to_the_configs_paths(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """The LLM logs go where --config's paths: block says, not to the paths
-    config.py resolved at import from CONFIG_FILE (bead gmail-llm-labeler-cdj.7).
-
-    The autouse isolate_llm_logs fixture points the import-time defaults at
-    tmp_path; they must stay untouched.
-    """
+    """The LLM logs go where --config's paths: block says, not to the default
+    log directory (bead gmail-llm-labeler-cdj.7)."""
+    from email_labeler import label as label_module
     from tests.helpers.fake_llm import FakeReply
 
-    for key in ("LLM_LOG_FILE", "ERROR_LOG_FILE"):
-        monkeypatch.delenv(key, raising=False)
     logs = tmp_path / "from-config"
     data = yaml.safe_load(config_file.read_text())
     data["paths"] = {
@@ -225,9 +221,8 @@ def test_label_writes_the_llm_logs_to_the_configs_paths(
 
     assert (logs / "llm.json").read_text().strip()
     assert (logs / "errors.log").read_text().strip()
-    # from-imported into llm_service, where isolate_llm_logs patches them
-    assert not Path(getattr(llm_service_module, "LLM_LOG_FILE")).exists()  # noqa: B009
-    assert not Path(getattr(llm_service_module, "ERROR_LOG_FILE")).exists()  # noqa: B009
+    # from-imported into label, where isolate_llm_logs patches it
+    assert not Path(getattr(label_module, "get_default_log_dir")()).exists()  # noqa: B009
 
 
 def test_label_without_paths_logs_to_the_default_log_dir(

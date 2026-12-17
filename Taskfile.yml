@@ -1,33 +1,45 @@
 version: "3"
 
 vars:
-  CONFIG: config_production_7b.yaml
-  # The 'label' path and its tests: what 'check' lints and type-checks. The old
-  # pipeline stays out until the cutover deletes it.
+  # What 'check' lints and type-checks: the package and its tests, except
+  # the files later cutover steps delete or rewrite (SQLite: database.py;
+  # Gmail API: email_processor.py, gmail_utils.py; direct OpenAI:
+  # llm_service.py; and their tests). Each step adds back what it keeps.
   LABEL_PATH: >-
-    email_labeler/errors.py
-    email_labeler/label_config.py
-    email_labeler/label.py
-    email_labeler/tag_lines.py
-    email_labeler/notmuch_mail.py
+    email_labeler/__init__.py
     email_labeler/classify.py
+    email_labeler/cli.py
+    email_labeler/config.py
+    email_labeler/errors.py
+    email_labeler/label.py
+    email_labeler/label_config.py
     email_labeler/llm_backend.py
+    email_labeler/llm_log.py
+    email_labeler/notmuch_mail.py
     email_labeler/ollama_backend.py
     email_labeler/openrouter_backend.py
     email_labeler/review_senders.py
-    tests/helpers
+    email_labeler/tag_lines.py
+    tests/conftest.py
     tests/test_backend_contract.py
     tests/test_classify.py
+    tests/test_cli.py
+    tests/test_default_config.py
+    tests/test_golden_record.py
+    tests/test_harness.py
     tests/test_label_abort.py
     tests/test_label_apply.py
     tests/test_label_config.py
     tests/test_label_dry_run.py
     tests/test_label_idempotence.py
+    tests/test_live_data_guard.py
     tests/test_llm_backend.py
+    tests/test_llm_log.py
     tests/test_notmuch_mail.py
     tests/test_on_demand_backend.py
     tests/test_review_senders.py
     tests/test_tag_lines.py
+    tests/helpers
 
 tasks:
   test:
@@ -37,8 +49,8 @@ tasks:
 
   check:
     desc: >
-      Lint and type-check the 'label' path (mypy --strict; modules it imports from
-      the old pipeline are followed silently, so their errors are not reported),
+      Lint and type-check LABEL_PATH (mypy --strict; modules it imports from
+      outside it are followed silently, so their errors are not reported),
       then run the whole test suite.
     cmds:
       - venv/bin/python -m ruff check {{.LABEL_PATH}}
@@ -46,17 +58,23 @@ tasks:
       - venv/bin/python -m pytest --no-cov
 
   dry-run:
+    desc: Print the tag lines 'label' would write for 50 messages; write nothing
     cmds:
-      - venv/bin/python -m email_labeler.pipeline.cli run --config config_production_7b.yaml -v --dry-run --limit 50
+      - venv/bin/gmail-llm label --dry-run -v --limit 50 {{.CLI_ARGS}}
 
   run:
+    desc: >
+      Classify the new mail and write the tags (the scheduled run). Reads the
+      config/ directory; never names a remote backend.
     cmds:
-      - venv/bin/python -m email_labeler.pipeline.cli run --config config_production_7b.yaml
+      - venv/bin/gmail-llm label {{.CLI_ARGS}}
 
   validate-config:
-    desc: Validate a pipeline config file (pass CONFIG to target a different file, e.g. task validate-config CONFIG=my_config.yaml)
+    desc: >
+      Check the 'label' config (default: config/default.yml + config/local.yml;
+      pass a file to check that one, e.g. task validate-config -- my_label.yaml)
     cmds:
-      - venv/bin/python -m email_labeler.pipeline.cli validate-config {{.CONFIG}}
+      - venv/bin/gmail-llm validate-config {{.CLI_ARGS}}
 
   review-senders:
     desc: >
@@ -66,4 +84,4 @@ tasks:
       config in config/. Run every two weeks. Pass flags after --, e.g.
       task review-senders -- --since 60d --config my_label.yaml
     cmds:
-      - venv/bin/python -m email_labeler.pipeline.cli review-senders {{.CLI_ARGS}}
+      - venv/bin/gmail-llm review-senders {{.CLI_ARGS}}

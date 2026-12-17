@@ -2,7 +2,7 @@
 
 A CLIError means the command could not do its job: a bad config, notmuch
 missing or failing, a run stopped after too many failures. Commands raise it;
-the entry point (pipeline/cli.py main) prints it to stderr and exits 2.
+the entry point (cli.py main) prints it to stderr and exits 2.
 """
 
 

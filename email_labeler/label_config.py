@@ -1,8 +1,8 @@
 """The config of 'label': one pydantic model, checked in full at load.
 
-Same file shape as the old pipeline config (a `paths:` block and a `pipeline:`
-block with extract, transform and load), with only the settings 'label' uses,
-under the same key names:
+A `paths:` block and a `pipeline:` block with extract, transform and load
+(the shape of the old pipeline's config, with only the settings 'label' uses,
+under the same key names):
 
     paths:     llm_log_file, error_log_file
     extract:   lieer_maildir (required), notmuch_query
@@ -11,7 +11,7 @@ under the same key names:
                max_consecutive_failures, system_prompt, user_prompt,
                sender_rules, personal_domains, sender_rules_file,
                llm_body_mode, llm_body_head_lines, escalation,
-               openrouter (model, key_file)
+               ollama_base_url, openrouter (model, key_file)
     load:      category_actions, default_actions, category_tab_map
 
 Loading goes through misty-config (load_label_file): with a file named
@@ -88,23 +88,16 @@ def removed_keys_in(data: Any) -> List[str]:
     return [f"{'.'.join(p)} ({REMOVED_KEYS[p]})" for p in found]
 
 
-def read_sender_rules_file(sender_rules_file: str, config_path: str) -> Tuple[Dict[str, Any], str]:
-    """Read a sender_rules_file (path relative to the config) and return its
+def read_sender_rules_relative_to(
+    sender_rules_file: str, base_dir: LocalPath, config_path: str
+) -> Tuple[Dict[str, Any], str]:
+    """Read a sender_rules_file relative to base_dir (the directory of the
+    config file, or the config/ directory of the cascade). Returns its
     {sender_rules, personal_domains} (both always present, empty when the file
     leaves them out or empty) and the path it was read from, for errors.
 
     Checks the file's shape only (a mapping with no other keys); the caller
-    checks the value types. Shared with the old pipeline's PipelineConfig.
-    """
-    base_dir = local.path(config_path).dirname
-    return read_sender_rules_relative_to(sender_rules_file, base_dir, config_path)
-
-
-def read_sender_rules_relative_to(
-    sender_rules_file: str, base_dir: LocalPath, config_path: str
-) -> Tuple[Dict[str, Any], str]:
-    """read_sender_rules_file, with the rules file relative to base_dir (the
-    directory of the config file, or the config/ directory of the cascade)."""
+    checks the value types."""
     rules_file = base_dir / sender_rules_file
     rules_path = str(rules_file)
     try:
@@ -136,33 +129,14 @@ def invalid_sender_rules_file(e: ValidationError, rules_path: str, config_path: 
     return ConfigError(f"Invalid sender_rules_file {rules_path!r} (from {config_path!r}):\n{e}")
 
 
-def load_sender_rules_file(transform: Any, config_path: str) -> str:
-    """Load transform.sender_rules_file into transform.sender_rules and
-    transform.personal_domains, in place.
-
-    For the old pipeline's PipelineConfig only, whose TransformConfig is
-    mutable and validates on assignment, so a wrongly-typed rules file fails
-    here. 'label' merges the rules in before validation instead (see
-    LabelConfig.from_yaml). Returns where the effective sender rules came
-    from, for errors.
-    """
-    if not transform.sender_rules_file:
-        return config_path
-    rules, rules_path = read_sender_rules_file(transform.sender_rules_file, config_path)
-    try:
-        transform.sender_rules = rules["sender_rules"]
-        transform.personal_domains = rules["personal_domains"]
-    except ValidationError as e:
-        raise invalid_sender_rules_file(e, rules_path, config_path) from e
-    return rules_path
-
-
-def check_sender_rule_values(transform: Any, rules_source: str, config_path: str) -> None:
+def check_sender_rule_values(
+    transform: "LabelTransform", rules_source: str, config_path: str
+) -> None:
     """Every sender rule value must be one of the categories, case-sensitively.
 
     The runtime lookups are case-sensitive, so a capitalized "Marketing"
     against a "marketing" category would silently never match. Lists every
-    offender in one error. Shared with the old pipeline.
+    offender in one error.
     """
     invalid_rules = sorted(
         f"{sender}: {category}"
@@ -189,7 +163,8 @@ class _Strict(BaseModel):
 
 
 class LabelPaths(_Strict):
-    """The `paths:` block: where the LLM logs go (PathConfig resolves them)."""
+    """The `paths:` block: where the LLM logs go. Unset, a log goes to the
+    default log directory (see label.make_llm)."""
 
     llm_log_file: Optional[str] = None
     error_log_file: Optional[str] = None
@@ -236,7 +211,7 @@ ON_DEMAND_ERROR = "remote backends run only on demand: pass --backend openrouter
 
 
 class LabelTransform(_Strict):
-    """How to classify. Field names and meanings as the old TransformConfig.
+    """How to classify.
 
     llm_service is always ollama. openrouter (the `openrouter:` block says how
     to call it) is chosen only by 'label --backend openrouter'.
@@ -258,6 +233,10 @@ class LabelTransform(_Strict):
     llm_body_mode: Literal["none", "head", "full"] = "none"
     llm_body_head_lines: int = 20
     escalation: LabelEscalation = LabelEscalation()
+    # Where ollama listens, ending in /v1. None: ollama_backend.OLLAMA_BASE_URL
+    # (http://localhost:11434/v1). Write ${OLLAMA_BASE_URL} to read it from the
+    # environment.
+    ollama_base_url: Optional[str] = None
     openrouter: LabelOpenRouter = LabelOpenRouter()
 
     @model_validator(mode="before")

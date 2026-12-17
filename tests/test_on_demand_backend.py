@@ -18,11 +18,11 @@ import yaml
 from misty_config import ConfigError
 
 import email_labeler.openrouter_backend as openrouter_backend_module
+from email_labeler import cli
 from email_labeler.label import make_llm
 from email_labeler.label_config import LabelConfig
 from email_labeler.ollama_backend import OllamaBackend
 from email_labeler.openrouter_backend import OpenRouterBackend
-from email_labeler.pipeline import cli
 from tests.helpers import DUMMY_KEY
 from tests.helpers.corpus import NotmuchCorpus
 from tests.helpers.fake_llm import OLLAMA_CHAT, OPENAI_CHAT, FakeLLMServer
@@ -53,7 +53,7 @@ def load(tmp_path: Path, data: Dict[str, Any]) -> LabelConfig:
 def run_cli(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], *args: str
 ) -> Tuple[int, str, str]:
-    monkeypatch.setattr(sys, "argv", ["gmail-pipeline", *args])
+    monkeypatch.setattr(sys, "argv", ["gmail-llm", *args])
     code = cli.main()
     captured = capsys.readouterr()
     return code, captured.out, captured.err
@@ -182,8 +182,9 @@ def test_label_backend_openrouter_asks_openrouter(
 
 
 def test_the_scheduled_command_line_never_names_openrouter() -> None:
-    """bin/launch-labeler is what the scheduler runs (the cycle of bead lzv
-    goes through it); it must never pick the paid remote backend."""
-    launcher = REPO / "bin" / "launch-labeler"
-    assert launcher.exists()
-    assert "openrouter" not in launcher.read_text().lower()
+    """'task run' is what the scheduler runs (the cycle of bead lzv goes
+    through it); it must never pick the paid remote backend."""
+    tasks = yaml.safe_load((REPO / "Taskfile.yml").read_text())["tasks"]
+    run = " ".join(tasks["run"]["cmds"])
+    assert "gmail-llm label" in run
+    assert "openrouter" not in run.lower()

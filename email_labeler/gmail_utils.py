@@ -405,7 +405,7 @@ def compute_sender_signals(
     Pure function: no I/O, no config objects.
 
     Sender gating (freemail and already-ruled senders never receive a block)
-    lives in TransformStage._build_signals, so "is a company domain" and "has no
+    lives in classify.build_signals, so "is a company domain" and "has no
     sender rule" would be constants of every emitted block — the production
     prompt states them once instead of repeating them here per email.
     """

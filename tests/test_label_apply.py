@@ -17,7 +17,7 @@ from email_labeler.notmuch_mail import NotmuchError, apply
 from email_labeler.tag_lines import TAB_TAGS
 from tests.helpers.corpus import CORPUS, NotmuchCorpus
 from tests.helpers.fake_llm import FakeLLMServer
-from tests.test_golden_decisions import GOLDEN_FILE
+from tests.helpers.golden import GOLDEN_FILE
 from tests.test_label_dry_run import GOLDEN_DRY_RUN, run_cli, run_cli_err
 
 pytestmark = pytest.mark.notmuch

@@ -1,23 +1,22 @@
 """Keep the test suite out of the live data dir (~/.local/share/gmail-llm-labeler).
 
-email_labeler.config resolves its default paths (DATABASE_FILE, the LLM logs,
-the metrics file) at import time, under the live data dir, and EmailDatabase,
-LLMService and MetricsTracker fall back to them when a test passes no path.
-One such fallback (the golden test's ExtractStage) wrote synthetic rows into
-the live database on every run. install() adds a Python audit hook that
+The default paths (EmailDatabase's DATABASE_FILE, the LLM logs 'label'
+writes when its config sets no paths:) are under the live data dir
+(email_labeler.config.get_default_data_dir). One such fallback (the old
+golden test's extract stage) wrote synthetic rows into the live database on
+every run. install() adds a Python audit hook that
 refuses, for the whole pytest process, any open() / os.open() and any
 sqlite3.connect() of a path under a protected root, raising
 LiveDataAccessError. Code under test may catch and log that error, so each
 refusal is also appended to `violations`; tests/conftest.py fails the test that
 caused one.
 
-Directory creation is not refused: PathConfig mkdirs its default dirs at
-import with exist_ok, which changes nothing when they already exist.
+Directory creation is not refused: a mkdir with exist_ok changes nothing
+when the directory already exists.
 """
 
 import os
 import sys
-from pathlib import Path
 from typing import Any, List, Optional, Tuple
 
 from email_labeler import config
@@ -34,12 +33,8 @@ _installed = False
 
 
 def protected_roots() -> Tuple[str, ...]:
-    """The default data dir, plus the dirs of the paths config resolved at import
-    (they differ from it when CONFIG_FILE or a path env var points elsewhere)."""
-    dirs = {config.get_default_data_dir()}
-    for key in ("DATABASE_FILE", "LLM_LOG_FILE", "ERROR_LOG_FILE"):
-        dirs.add(Path(getattr(config, key)).parent)
-    return tuple(sorted({os.path.realpath(d) for d in dirs}))
+    """The default data dir (the default log dir is inside it)."""
+    return (os.path.realpath(config.get_default_data_dir()),)
 
 
 def _as_path(target: Any) -> Optional[str]:

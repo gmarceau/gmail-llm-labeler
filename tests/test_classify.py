@@ -1,9 +1,7 @@
 """Unit tests for email_labeler.classify: the classification logic, no I/O.
 
 The LLM is a plain function that records what it was asked and answers from a
-list; nothing here touches the network, Gmail or notmuch. TransformStage's own
-tests (tests/test_pipeline_stages.py) keep guarding the same logic through the
-old stage until the cutover.
+list; nothing here touches the network or notmuch.
 """
 
 from typing import Any, Dict, List, Tuple
@@ -11,8 +9,8 @@ from typing import Any, Dict, List, Tuple
 import pytest
 
 from email_labeler import classify
-from email_labeler.pipeline.base import EmailRecord
-from email_labeler.pipeline.config import EscalationConfig, TransformConfig
+from email_labeler.classify import EmailRecord
+from email_labeler.label_config import LabelEscalation, LabelTransform
 
 RECRUITER_BODY = (
     "Hi Guillaume\n\nWe are a Series A stealth startup backed by Sequoia\n"
@@ -20,17 +18,18 @@ RECRUITER_BODY = (
 )
 
 
-def _config(**overrides: Any) -> TransformConfig:
-    """Production-shaped transform config (see conftest.production_like_config)."""
+def _config(**overrides: Any) -> LabelTransform:
+    """Production-shaped transform config (as config/default.yml)."""
     values: Dict[str, Any] = {
+        "model": "test-model",
         "categories": ["transaction", "newsletter", "marketing", "cold-outreach", "main"],
         "personal_domains": ["gmail.com"],
         "sender_rules": {},
         "llm_body_mode": "none",
-        "escalation": EscalationConfig(),
+        "escalation": LabelEscalation(),
     }
     values.update(overrides)
-    return TransformConfig(**values)
+    return LabelTransform(**values)
 
 
 def _email(**overrides: Any) -> EmailRecord:
@@ -117,41 +116,39 @@ class TestRuledOrPersonal:
 class TestBuildEmailContent:
     def test_header_only_strips_reply_prefix_and_adds_signals(self) -> None:
         email = _email(subject="Re: Fwd: Guillaume, love your background!", sender="Kenn <kenn@talent-gtm.com>")
-        content, signals = classify.build_email_content(email, _config(), strip=identity)
+        content = classify.build_email_content(email, _config(), strip=identity)
         assert content.startswith("Subject: Guillaume, love your background!\nFrom: Kenn <kenn@talent-gtm.com>\n")
-        assert signals is True
         assert "Signals" in content
         assert "Series A" not in content
 
     def test_personal_sender_gets_no_signals(self) -> None:
-        content, signals = classify.build_email_content(
+        content = classify.build_email_content(
             _email(sender="friend@gmail.com"), _config(), strip=identity
         )
-        assert signals is False
         assert "Signals" not in content
 
     def test_head_mode_keeps_first_lines(self) -> None:
-        content, _ = classify.build_email_content(
+        content = classify.build_email_content(
             _email(), _config(llm_body_mode="head", llm_body_head_lines=3), strip=identity
         )
         assert "We are a Series A stealth startup" in content
         assert "Are you open to a brief chat?" not in content
 
     def test_override_of_mode_and_lines(self) -> None:
-        content, _ = classify.build_email_content(
+        content = classify.build_email_content(
             _email(), _config(), body_mode="head", body_head_lines=1, strip=identity
         )
         assert content.endswith("\n\nHi Guillaume")
 
     def test_full_mode_truncates_long_body(self) -> None:
         email = _email(content="a" * 700 + "z" * 300)
-        content, _ = classify.build_email_content(
+        content = classify.build_email_content(
             email, _config(llm_body_mode="full", max_content_length=100), strip=identity
         )
         assert content.endswith("a" * 70 + "\n\n...[middle content truncated]...\n\n" + "z" * 30)
 
     def test_default_strip_is_strip_html(self) -> None:
-        content, _ = classify.build_email_content(
+        content = classify.build_email_content(
             _email(content="<p>Hello</p><p>there</p>"), _config(llm_body_mode="head")
         )
         assert content.endswith("\n\nHello there")
@@ -174,7 +171,7 @@ class TestShouldEscalate:
     @pytest.mark.parametrize(
         "config_overrides, email_overrides",
         [
-            ({"escalation": EscalationConfig(enabled=False)}, {}),
+            ({"escalation": LabelEscalation(enabled=False)}, {}),
             ({"llm_body_mode": "head"}, {}),
             ({}, {"sender": "friend@gmail.com"}),
             ({"sender_rules": {"thalolabs.com": "main"}}, {}),
@@ -201,7 +198,10 @@ class TestConfidence:
             ("main", "", 0.9),
             ("transaction", "", 0.9),
             ("newsletter", "", 0.7),
+            ("marketing", "", 0.7),
+            ("cold-outreach", "", 0.7),
             ("Bills", "", 0.7),
+            ("newsletter", "x" * 100, 0.8),
             ("main", "x" * 40, 0.94),
             ("main", "x" * 250, 1.0),
             ("newsletter", "x" * 250, 0.9),
@@ -214,15 +214,13 @@ class TestConfidence:
 class TestClassifyEmail:
     def test_sender_rule_skips_the_llm(self) -> None:
         llm = FakeLLM()
-        counts: List[str] = []
         decision = classify.classify_email(
-            _email(), _config(sender_rules={"thalolabs.com": "cold-outreach"}), llm, count=counts.append
+            _email(), _config(sender_rules={"thalolabs.com": "cold-outreach"}), llm
         )
         assert decision == classify.Decision(
             category="cold-outreach", explanation="known sender: thalolabs.com", confidence=1.0, source="rule"
         )
         assert llm.prompts == []
-        assert counts == ["transform_sender_shortcut"]
 
     def test_invalid_rule_category_falls_through_to_llm(self) -> None:
         llm = FakeLLM(("newsletter", "digest"))
@@ -235,26 +233,22 @@ class TestClassifyEmail:
 
     def test_llm_answer(self) -> None:
         llm = FakeLLM(("newsletter", "a digest"))
-        counts: List[str] = []
-        decision = classify.classify_email(_email(), _config(), llm, strip=identity, count=counts.append)
+        decision = classify.classify_email(_email(), _config(), llm, strip=identity)
         assert decision.category == "newsletter"
         assert decision.explanation == "a digest"
         assert decision.source == "llm"
         assert decision.confidence == classify.calculate_confidence("newsletter", "a digest")
         assert len(llm.prompts) == 1
-        assert counts == ["transform_llm_calls", "transform_signals_injected"]
 
     def test_main_from_unruled_company_sender_escalates_with_body_head(self) -> None:
         llm = FakeLLM(("main", "looks personal"), ("cold-outreach", "recruiter"))
-        counts: List[str] = []
-        config = _config(escalation=EscalationConfig(body_head_lines=3))
-        decision = classify.classify_email(_email(), config, llm, strip=identity, count=counts.append)
+        config = _config(escalation=LabelEscalation(body_head_lines=3))
+        decision = classify.classify_email(_email(), config, llm, strip=identity)
         assert decision.category == "cold-outreach"
         assert decision.source == "escalated"
         assert "Series A" not in llm.prompts[0]
         assert "We are a Series A stealth startup" in llm.prompts[1]
         assert "Are you open to a brief chat?" not in llm.prompts[1]
-        assert counts[-1] == "transform_escalation_second_pass"
 
     def test_main_from_personal_sender_is_final(self) -> None:
         llm = FakeLLM(("main", "a friend"))
@@ -268,3 +262,71 @@ class TestClassifyEmail:
         decision = classify.classify_email(_email(sender="friend@gmail.com"), _config(), llm)
         assert decision.category == "main"
         assert decision.explanation == "?"
+
+
+# Scenarios ported from the old TransformStage tests (cutover, bead
+# gmail-llm-labeler-9fs.2.2) that the tests above did not already cover.
+
+
+class TestClassifyEmailPorted:
+    def test_address_rule_matches_case_insensitively_on_a_personal_domain(self) -> None:
+        llm = FakeLLM()
+        decision = classify.classify_email(
+            _email(sender="Some Recruiter <Recruiter@Gmail.com>"),
+            _config(sender_rules={"recruiter@gmail.com": "marketing"}),
+            llm,
+        )
+        assert (decision.category, decision.explanation) == ("marketing", "known sender: recruiter@gmail.com")
+        assert llm.prompts == []
+
+    def test_header_only_prompt_has_the_headers_and_no_body(self) -> None:
+        llm = FakeLLM(("newsletter", "digest"))
+        email = _email(
+            sender="news@example.com",
+            content="Line one\nLine two",
+            headers={"list-unsubscribe": "<https://example.com/unsub>", "precedence": "bulk"},
+        )
+        classify.classify_email(email, _config(), llm, strip=identity)
+        assert "List-Unsubscribe: <https://example.com/unsub>" in llm.prompts[0]
+        assert "Precedence: bulk" in llm.prompts[0]
+        assert "Line one" not in llm.prompts[0]
+
+    def test_signals_name_the_outreach_phrase(self) -> None:
+        llm = FakeLLM(("cold-outreach", "pitch"))
+        email = _email(subject="An opportunity that made me think of you", sender="Danny <danny@ovise.com>")
+        classify.classify_email(email, _config(), llm, strip=identity)
+        assert "Signals (" in llm.prompts[0]
+        assert "outreach phrases" in llm.prompts[0]
+
+    @pytest.mark.parametrize(
+        "rule_key, sender",
+        [("danny@ovise.com", "Danny <danny@ovise.com>"), ("repucci.org", "Michael <michael@repucci.org>")],
+    )
+    def test_no_signals_for_a_ruled_sender_whose_rule_falls_through(self, rule_key: str, sender: str) -> None:
+        """The rule's category is not configured, so the LLM decides; the user has
+        still ruled on this sender, so no Signals block."""
+        llm = FakeLLM(("newsletter", "x"))
+        classify.classify_email(
+            _email(subject="An opportunity that made me think of you", sender=sender),
+            _config(sender_rules={rule_key: "not-a-category"}),
+            llm,
+            strip=identity,
+        )
+        assert "Signals (" not in llm.prompts[0]
+
+    def test_no_escalation_when_first_pass_is_not_main(self) -> None:
+        llm = FakeLLM(("marketing", "bulk promo"))
+        decision = classify.classify_email(_email(), _config(), llm, strip=identity)
+        assert (decision.category, decision.source) == ("marketing", "llm")
+        assert len(llm.prompts) == 1
+
+    def test_at_most_one_escalation(self) -> None:
+        llm = FakeLLM(("main", "a"), ("main", "b"))
+        decision = classify.classify_email(_email(), _config(), llm, strip=identity)
+        assert (decision.category, decision.source) == ("main", "escalated")
+        assert len(llm.prompts) == 2
+
+    def test_escalated_answer_is_validated(self) -> None:
+        llm = FakeLLM(("main", "a"), ("Bogus", "b"))
+        decision = classify.classify_email(_email(), _config(), llm, strip=identity)
+        assert decision.category == "main"

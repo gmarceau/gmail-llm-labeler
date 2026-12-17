@@ -14,7 +14,7 @@ token.json
 *.sqlite
 *.sqlite3
 email_pipeline*.db
-sender_rules_production_7b.yaml
+sender_rules.yaml
 
 # Log files - may contain PII
 *.log

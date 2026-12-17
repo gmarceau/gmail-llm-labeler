@@ -14,6 +14,7 @@ with config/local.yml deep-merged over it. Errors are misty_config.ConfigError.
 Pure: no notmuch, no LLM. validate-config checks this config and exits 0 or 1.
 """
 
+import shutil
 import sys
 from pathlib import Path
 from typing import Any, Dict, Tuple
@@ -24,6 +25,7 @@ from _pytest.capture import CaptureResult  # not re-exported by pytest
 from misty_config import ConfigError
 from pydantic import ValidationError
 
+from email_labeler import cli
 from email_labeler.label_config import (
     LabelConfig,
     LabelEscalation,
@@ -31,7 +33,6 @@ from email_labeler.label_config import (
     LabelPaths,
     load_label_file,
 )
-from email_labeler.pipeline import cli
 
 EXAMPLE = Path(__file__).parent.parent / "examples" / "label.yaml"
 REPO_DEFAULT = Path(__file__).parent.parent / "config" / "default.yml"
@@ -128,8 +129,12 @@ def test_the_example_loads() -> None:
     LabelConfig.from_yaml(str(EXAMPLE))
 
 
-def test_the_repo_default_config_loads() -> None:
-    LabelConfig.from_yaml(str(REPO_DEFAULT))
+def test_the_repo_default_config_loads(tmp_path: Path) -> None:
+    """config/default.yml, beside an empty rules file (the real one is
+    gitignored; tests/test_default_config.py checks the settings)."""
+    shutil.copy(REPO_DEFAULT, tmp_path / "default.yml")
+    (tmp_path.parent / "sender_rules.yaml").write_text("")
+    load_label_file(None, config_dir=str(tmp_path))
 
 
 # --- layers: one file, or the config/ cascade; ${VAR} from the environment -------
@@ -219,7 +224,12 @@ def test_sender_rules_file_replaces_inline_rules(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "rules",
-    [{"sender_rules": ["a@b.com"]}, {"personal_domains": {"gmail.com": 1}}],
+    [
+        {"sender_rules": ["a@b.com"]},
+        {"sender_rules": "newsletter"},
+        {"personal_domains": {"gmail.com": 1}},
+        {"personal_domains": "gmail.com"},
+    ],
 )
 def test_wrongly_typed_sender_rules_file_fails_naming_it(
     tmp_path: Path, rules: Dict[str, Any]
@@ -229,6 +239,15 @@ def test_wrongly_typed_sender_rules_file_fails_naming_it(
     data["pipeline"]["transform"]["sender_rules_file"] = "my_rules.yaml"
     with pytest.raises(ConfigError, match="Invalid sender_rules_file .*my_rules.yaml"):
         load(tmp_path, data)
+
+
+def test_empty_values_in_sender_rules_file_are_tolerated(tmp_path: Path) -> None:
+    (tmp_path / "rules.yaml").write_text("sender_rules: []\npersonal_domains:\n")
+    data = minimal()
+    data["pipeline"]["transform"]["sender_rules_file"] = "rules.yaml"
+    config = load(tmp_path, data)
+    assert config.transform.sender_rules == {}
+    assert config.transform.personal_domains == ()
 
 
 def test_unknown_key_in_sender_rules_file_fails(tmp_path: Path) -> None:
@@ -250,7 +269,7 @@ def test_bad_rule_value_in_sender_rules_file_names_it(tmp_path: Path) -> None:
     (tmp_path / "rules.yaml").write_text(yaml.safe_dump({"sender_rules": {"x.com": "spam"}}))
     data = minimal()
     data["pipeline"]["transform"]["sender_rules_file"] = "rules.yaml"
-    with pytest.raises(ConfigError, match=r"rules.yaml.*\n.*x.com: spam"):
+    with pytest.raises(ConfigError, match=r"rules.yaml.*config.yaml.*\n.*x.com: spam"):
         load(tmp_path, data)
 
 
@@ -377,6 +396,47 @@ def test_sender_rule_for_an_unknown_category_fails(tmp_path: Path) -> None:
         load(tmp_path, data)
 
 
+def test_sender_rule_value_is_case_sensitive(tmp_path: Path) -> None:
+    """"Main" is not "main": the runtime lookup is case-sensitive."""
+    data = minimal()
+    data["pipeline"]["transform"]["sender_rules"] = {"a.com": "Main"}
+    with pytest.raises(ConfigError, match="a.com: Main"):
+        load(tmp_path, data)
+
+
+def test_every_bad_sender_rule_is_listed(tmp_path: Path) -> None:
+    data = minimal()
+    data["pipeline"]["transform"]["sender_rules"] = {"a.com": "marketing", "b.com": "spam"}
+    with pytest.raises(ConfigError) as e:
+        load(tmp_path, data)
+    assert "a.com: marketing" in str(e.value)
+    assert "b.com: spam" in str(e.value)
+
+
+@pytest.mark.parametrize("bad", ["/opt/mail/x.gmail/mail", "../x.gmail/mail", 'x"y', ""])
+def test_bad_lieer_maildir_fails_each_way(tmp_path: Path, bad: str) -> None:
+    data = minimal()
+    data["pipeline"]["extract"]["lieer_maildir"] = bad
+    with pytest.raises(ConfigError, match="lieer_maildir"):
+        load(tmp_path, data)
+
+
+@pytest.mark.parametrize(
+    "key,value", [("gpt_oss_reasoning", "extreme"), ("timeout", "soon"), ("llm_body_mode", "all")]
+)
+def test_bad_transform_value_fails(tmp_path: Path, key: str, value: str) -> None:
+    data = minimal()
+    data["pipeline"]["transform"][key] = value
+    with pytest.raises(ConfigError, match=key):
+        load(tmp_path, data)
+
+
+def test_ollama_base_url_is_read(tmp_path: Path) -> None:
+    data = minimal()
+    data["pipeline"]["transform"]["ollama_base_url"] = "http://gpu-box:11434/v1"
+    assert load(tmp_path, data).transform.ollama_base_url == "http://gpu-box:11434/v1"
+
+
 def test_missing_file_fails(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="nope.yaml"):
         LabelConfig.from_yaml(str(tmp_path / "nope.yaml"))
@@ -425,28 +485,13 @@ def test_all_removed_keys_in_one_error(tmp_path: Path) -> None:
         assert key in message
 
 
-def test_the_old_pipeline_config_names_its_removed_keys() -> None:
-    """The golden config of the old pipeline fails on exactly its removed keys."""
-    from tests.test_golden_decisions import CONFIG_FILE
-
-    with pytest.raises(ConfigError) as e:
-        LabelConfig.from_yaml(str(CONFIG_FILE))
-    message = str(e.value)
-    for key in (
-        "pipeline.transform.skip_on_error",
-        "pipeline.load.apply_labels",
-        "pipeline.load.create_missing_labels",
-    ):
-        assert key in message
-
-
 # --- validate-config --------------------------------------------------------------
 
 
 def validate(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], path: Path
 ) -> Tuple[int, CaptureResult[str]]:
-    monkeypatch.setattr(sys, "argv", ["gmail-pipeline", "validate-config", str(path)])
+    monkeypatch.setattr(sys, "argv", ["gmail-llm", "validate-config", str(path)])
     code = cli.main()
     return code, capsys.readouterr()
 
@@ -486,7 +531,7 @@ def test_validate_config_without_a_file_reads_the_cascade(
     write(tmp_path, minimal(), name="default.yml")
     write(tmp_path, {"pipeline": {"transform": {"model": "from-local"}}}, name="local.yml")
     monkeypatch.setattr("email_labeler.label_config.default_config_dir", lambda: str(tmp_path))
-    monkeypatch.setattr(sys, "argv", ["gmail-pipeline", "validate-config"])
+    monkeypatch.setattr(sys, "argv", ["gmail-llm", "validate-config"])
     code = cli.main()
     out = capsys.readouterr()
     assert code == 0

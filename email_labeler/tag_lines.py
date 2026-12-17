@@ -42,7 +42,7 @@ _LINE_BREAKERS = ("\n", "\r", "\x00")
 
 @dataclass(frozen=True)
 class TagDecision:
-    """What to do to one message. Fields mirror the load stage's actions."""
+    """What to do to one message. Fields mirror the load settings' actions."""
 
     message_id: str  # without angle brackets, as notmuch prints it
     category: str

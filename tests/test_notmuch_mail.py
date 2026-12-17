@@ -11,12 +11,12 @@ from typing import Any, Iterable, List, Mapping, Set
 
 import pytest
 
+from email_labeler.label_config import DEFAULT_NOTMUCH_QUERY
 from email_labeler.notmuch_mail import NotmuchError, search
-from email_labeler.pipeline.config import ExtractConfig
 from tests.helpers.corpus import CORPUS, LIEER_ACCOUNT, NotmuchCorpus
 
 LIEER = f"{LIEER_ACCOUNT}/mail"
-DEFAULT_QUERY = ExtractConfig().notmuch_query
+DEFAULT_QUERY = DEFAULT_NOTMUCH_QUERY
 
 pytestmark = pytest.mark.notmuch
 
