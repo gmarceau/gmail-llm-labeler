@@ -12,12 +12,15 @@ transaction, tab_routed (LLM), sender_rule (rule), cold_outreach (LLM,
 escalated), personal (LLM).
 """
 
+from pathlib import Path
+from typing import Dict, Set
+
 import pytest
 import yaml
 
 from email_labeler.label_config import LabelTransform
-from tests.helpers.corpus import CORPUS
-from tests.helpers.fake_llm import FakeReply
+from tests.helpers.corpus import CORPUS, NotmuchCorpus
+from tests.helpers.fake_llm import FakeLLMServer, FakeReply
 from tests.test_label_dry_run import run_cli, run_cli_err
 
 pytestmark = pytest.mark.notmuch
@@ -35,7 +38,7 @@ ORDER = [
 
 
 @pytest.fixture
-def config_n2(config_file):
+def config_n2(config_file: Path) -> Path:
     """The label config with max_consecutive_failures: 2."""
     data = yaml.safe_load(config_file.read_text())
     data["pipeline"]["transform"]["max_consecutive_failures"] = 2
@@ -43,23 +46,27 @@ def config_n2(config_file):
     return config_file
 
 
-def _labeled(notmuch_db, before):
+def _labeled(notmuch_db: NotmuchCorpus, before: Dict[str, Set[str]]) -> Set[str]:
     """The corpus keys whose tags changed."""
     return {key for key in ORDER if notmuch_db.tags(key) != before[key]}
 
 
-def test_default_is_five():
+def test_default_is_five() -> None:
     assert LabelTransform(model="m", categories=["main"]).max_consecutive_failures == 5
 
 
-def test_must_be_at_least_one():
+def test_must_be_at_least_one() -> None:
     with pytest.raises(ValueError):
         LabelTransform(model="m", categories=["main"], max_consecutive_failures=0)
 
 
 def test_abort_keeps_earlier_successes_and_leaves_the_rest(
-    notmuch_db, ollama, config_n2, monkeypatch, capsys
-):
+    notmuch_db: NotmuchCorpus,
+    ollama: FakeLLMServer,
+    config_n2: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     before = {key: notmuch_db.tags(key) for key in CORPUS}
     ollama.script(["main"])  # bad_filename succeeds
     ollama.answer_by(lambda _: FAIL)  # then the LLM is down
@@ -74,7 +81,13 @@ def test_abort_keeps_earlier_successes_and_leaves_the_rest(
     assert ollama.request_count == 3  # bad_filename, two_files, transaction; then stopped
 
 
-def test_isolated_failures_do_not_abort(notmuch_db, ollama, config_n2, monkeypatch, capsys):
+def test_isolated_failures_do_not_abort(
+    notmuch_db: NotmuchCorpus,
+    ollama: FakeLLMServer,
+    config_n2: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     before = {key: notmuch_db.tags(key) for key in CORPUS}
     ollama.script([FAIL, "main", FAIL])  # bad_filename and transaction fail, apart
 
@@ -85,8 +98,12 @@ def test_isolated_failures_do_not_abort(notmuch_db, ollama, config_n2, monkeypat
 
 
 def test_a_sender_rule_does_not_reset_the_streak(
-    notmuch_db, ollama, config_n2, monkeypatch, capsys
-):
+    notmuch_db: NotmuchCorpus,
+    ollama: FakeLLMServer,
+    config_n2: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     before = {key: notmuch_db.tags(key) for key in CORPUS}
     ollama.script(["main", "main", "transaction", FAIL])  # tab_routed fails
     ollama.answer_by(lambda _: FAIL)  # cold_outreach fails too, after the rule message

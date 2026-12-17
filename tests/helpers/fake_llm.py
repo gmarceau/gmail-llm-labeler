@@ -29,7 +29,7 @@ import threading
 import time
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Callable, List, Optional, Union
+from typing import Any, Callable, Dict, List, Optional, Type, Union
 
 OLLAMA_CHAT = "/api/chat"
 OPENAI_CHAT = "/v1/chat/completions"
@@ -60,7 +60,7 @@ def category_reply(category: str) -> FakeReply:
 
 class FakeLLMServer:
     def __init__(self) -> None:
-        self.requests: List[dict] = []  # {"path": str, "json": Any}, chat routes only
+        self.requests: List[Dict[str, Any]] = []  # {"path": str, "json": Any}, chat routes only
         self.health_checks = 0
         self.unscripted = 0
         self._answers: List[Answer] = []
@@ -76,8 +76,7 @@ class FakeLLMServer:
 
     @property
     def url(self) -> str:
-        host, port = self._server.server_address[:2]
-        return f"http://{host}:{port}"
+        return f"http://127.0.0.1:{self._server.server_port}"
 
     @property
     def ollama_base_url(self) -> str:
@@ -124,11 +123,11 @@ class FakeLLMServer:
                 return None
         return category_reply(answer) if isinstance(answer, str) else answer
 
-    def _make_handler(self):
+    def _make_handler(self) -> Type[BaseHTTPRequestHandler]:
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
-            def log_message(self, format, *args):  # keep test output quiet
+            def log_message(self, format: str, *args: Any) -> None:  # keep test output quiet
                 pass
 
             def _send(self, status: int, payload: Any) -> None:
@@ -142,12 +141,12 @@ class FakeLLMServer:
                 except (BrokenPipeError, ConnectionResetError):
                     pass  # the client gave up (timeout tests)
 
-            def do_GET(self):
+            def do_GET(self) -> None:
                 with fake._lock:
                     fake.health_checks += 1
                 self._send(200, "Ollama is running")
 
-            def do_POST(self):
+            def do_POST(self) -> None:
                 length = int(self.headers.get("Content-Length") or 0)
                 raw = self.rfile.read(length) if length else b""
                 try:

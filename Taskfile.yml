@@ -2,12 +2,40 @@ version: "3"
 
 vars:
   CONFIG: config_production_7b.yaml
+  # The 'label' path and its tests: what 'check' lints and type-checks. The old
+  # pipeline stays out until the cutover deletes it.
+  LABEL_PATH: >-
+    email_labeler/errors.py
+    email_labeler/label_config.py
+    email_labeler/label.py
+    email_labeler/tag_lines.py
+    email_labeler/notmuch_mail.py
+    email_labeler/classify.py
+    tests/helpers
+    tests/test_classify.py
+    tests/test_label_abort.py
+    tests/test_label_apply.py
+    tests/test_label_config.py
+    tests/test_label_dry_run.py
+    tests/test_label_idempotence.py
+    tests/test_notmuch_mail.py
+    tests/test_tag_lines.py
 
 tasks:
   test:
     desc: Run the test suite (pass CLI_ARGS to target specific tests, e.g. task test CLI_ARGS=tests/test_foo.py)
     cmds:
       - venv/bin/python -m pytest {{.CLI_ARGS}}
+
+  check:
+    desc: >
+      Lint and type-check the 'label' path (mypy --strict; modules it imports from
+      the old pipeline are followed silently, so their errors are not reported),
+      then run the whole test suite.
+    cmds:
+      - venv/bin/python -m ruff check {{.LABEL_PATH}}
+      - venv/bin/python -m mypy --strict --follow-imports=silent {{.LABEL_PATH}}
+      - venv/bin/python -m pytest --no-cov
 
   dry-run:
     cmds:

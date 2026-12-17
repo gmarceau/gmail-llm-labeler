@@ -500,7 +500,7 @@ def _resolve_run_log_path(config_path):
     return log_dir / f"pipeline-{timestamp}.log"
 
 
-def main():
+def main() -> int:
     """Main entry point."""
     parser = create_parser()
     args = parser.parse_args()

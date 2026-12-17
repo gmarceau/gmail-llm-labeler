@@ -16,9 +16,11 @@ Pure: no notmuch, no LLM. validate-config checks this config and exits 0 or 1.
 
 import sys
 from pathlib import Path
+from typing import Any, Dict, Tuple
 
 import pytest
 import yaml
+from _pytest.capture import CaptureResult  # not re-exported by pytest
 from misty_config import ConfigError
 from pydantic import ValidationError
 
@@ -29,7 +31,7 @@ EXAMPLE = Path(__file__).parent.parent / "examples" / "label.yaml"
 REPO_DEFAULT = Path(__file__).parent.parent / "config" / "default.yml"
 
 
-def minimal():
+def minimal() -> Dict[str, Any]:
     return {
         "pipeline": {
             "extract": {"lieer_maildir": "me.gmail/mail"},
@@ -41,20 +43,20 @@ def minimal():
     }
 
 
-def write(tmp_path, data, name="config.yaml"):
+def write(tmp_path: Path, data: Dict[str, Any], name: str = "config.yaml") -> Path:
     path = tmp_path / name
     path.write_text(yaml.safe_dump(data))
     return path
 
 
-def load(tmp_path, data):
+def load(tmp_path: Path, data: Dict[str, Any]) -> LabelConfig:
     return LabelConfig.from_yaml(str(write(tmp_path, data)))
 
 
 # --- valid configs load ---------------------------------------------------------
 
 
-def test_minimal_config_loads_with_defaults(tmp_path):
+def test_minimal_config_loads_with_defaults(tmp_path: Path) -> None:
     config = load(tmp_path, minimal())
     assert config.extract.lieer_maildir == "me.gmail/mail"
     assert config.extract.notmuch_query.startswith("tag:inbox")
@@ -65,7 +67,7 @@ def test_minimal_config_loads_with_defaults(tmp_path):
     assert config.load.category_actions == {}
 
 
-def test_full_config_loads(tmp_path):
+def test_full_config_loads(tmp_path: Path) -> None:
     data = minimal()
     data["paths"] = {"llm_log_file": "/tmp/x/llm.json", "error_log_file": "/tmp/x/err.log"}
     data["pipeline"]["extract"]["notmuch_query"] = "tag:inbox"
@@ -95,25 +97,27 @@ def test_full_config_loads(tmp_path):
     assert config.load.category_tab_map["main"] == "primary"
 
 
-def test_the_example_loads():
+def test_the_example_loads() -> None:
     LabelConfig.from_yaml(str(EXAMPLE))
 
 
-def test_the_repo_default_config_loads():
+def test_the_repo_default_config_loads() -> None:
     LabelConfig.from_yaml(str(REPO_DEFAULT))
 
 
 # --- layers: one file, or the config/ cascade; ${VAR} from the environment -------
 
 
-def test_env_var_reference_is_substituted(tmp_path, monkeypatch):
+def test_env_var_reference_is_substituted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LABEL_TEST_MODEL", "llama3:8b")
     data = minimal()
     data["pipeline"]["transform"]["model"] = "${LABEL_TEST_MODEL}"
     assert load(tmp_path, data).transform.model == "llama3:8b"
 
 
-def test_unset_env_var_reference_fails_naming_the_key(tmp_path, monkeypatch):
+def test_unset_env_var_reference_fails_naming_the_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.delenv("LABEL_TEST_MODEL", raising=False)
     data = minimal()
     data["pipeline"]["transform"]["model"] = "${LABEL_TEST_MODEL}"
@@ -122,7 +126,9 @@ def test_unset_env_var_reference_fails_naming_the_key(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("key", ["LLM_LOG_FILE", "ERROR_LOG_FILE"])
-def test_path_env_vars_do_not_override_the_file(tmp_path, monkeypatch, key):
+def test_path_env_vars_do_not_override_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, key: str
+) -> None:
     monkeypatch.setenv(key, str(tmp_path / "from-env"))
     data = minimal()
     data["paths"] = {"llm_log_file": "/x/llm.json", "error_log_file": "/x/err.log"}
@@ -130,12 +136,12 @@ def test_path_env_vars_do_not_override_the_file(tmp_path, monkeypatch, key):
     assert (paths.llm_log_file, paths.error_log_file) == ("/x/llm.json", "/x/err.log")
 
 
-def test_config_file_ignores_a_sibling_local_yml(tmp_path):
+def test_config_file_ignores_a_sibling_local_yml(tmp_path: Path) -> None:
     write(tmp_path, {"pipeline": {"transform": {"model": "other"}}}, name="local.yml")
     assert load(tmp_path, minimal()).transform.model == "qwen2.5:7b"
 
 
-def test_without_a_config_file_the_cascade_is_read(tmp_path):
+def test_without_a_config_file_the_cascade_is_read(tmp_path: Path) -> None:
     write(tmp_path, minimal(), name="default.yml")
     write(tmp_path, {"pipeline": {"transform": {"model": "other"}}}, name="local.yml")
     config = load_label_file(None, config_dir=str(tmp_path)).pipeline
@@ -143,7 +149,7 @@ def test_without_a_config_file_the_cascade_is_read(tmp_path):
     assert config.transform.categories == ("transaction", "newsletter", "main")  # merged
 
 
-def test_cascade_sender_rules_file_is_relative_to_the_config_dir(tmp_path):
+def test_cascade_sender_rules_file_is_relative_to_the_config_dir(tmp_path: Path) -> None:
     (tmp_path / "rules.yaml").write_text(yaml.safe_dump({"sender_rules": {"a@b.com": "main"}}))
     write(tmp_path, minimal(), name="default.yml")
     write(tmp_path, {"pipeline": {"transform": {"sender_rules_file": "rules.yaml"}}}, name="local.yml")
@@ -151,14 +157,14 @@ def test_cascade_sender_rules_file_is_relative_to_the_config_dir(tmp_path):
     assert config.transform.sender_rules == {"a@b.com": "main"}
 
 
-def test_cascade_checks_removed_keys_in_local_yml(tmp_path):
+def test_cascade_checks_removed_keys_in_local_yml(tmp_path: Path) -> None:
     write(tmp_path, minimal(), name="default.yml")
     write(tmp_path, {"pipeline": {"sync": {}}}, name="local.yml")
     with pytest.raises(ConfigError, match="pipeline.sync"):
         load_label_file(None, config_dir=str(tmp_path))
 
 
-def test_sender_rules_file_is_loaded(tmp_path):
+def test_sender_rules_file_is_loaded(tmp_path: Path) -> None:
     (tmp_path / "rules.yaml").write_text(
         yaml.safe_dump({"sender_rules": {"a@b.com": "main"}, "personal_domains": ["gmail.com"]})
     )
@@ -169,7 +175,7 @@ def test_sender_rules_file_is_loaded(tmp_path):
     assert config.transform.personal_domains == ("gmail.com",)
 
 
-def test_sender_rules_file_replaces_inline_rules(tmp_path):
+def test_sender_rules_file_replaces_inline_rules(tmp_path: Path) -> None:
     (tmp_path / "rules.yaml").write_text(yaml.safe_dump({"sender_rules": {"a@b.com": "main"}}))
     data = minimal()
     data["pipeline"]["transform"].update(
@@ -188,7 +194,9 @@ def test_sender_rules_file_replaces_inline_rules(tmp_path):
     "rules",
     [{"sender_rules": ["a@b.com"]}, {"personal_domains": {"gmail.com": 1}}],
 )
-def test_wrongly_typed_sender_rules_file_fails_naming_it(tmp_path, rules):
+def test_wrongly_typed_sender_rules_file_fails_naming_it(
+    tmp_path: Path, rules: Dict[str, Any]
+) -> None:
     (tmp_path / "my_rules.yaml").write_text(yaml.safe_dump(rules))
     data = minimal()
     data["pipeline"]["transform"]["sender_rules_file"] = "my_rules.yaml"
@@ -196,7 +204,7 @@ def test_wrongly_typed_sender_rules_file_fails_naming_it(tmp_path, rules):
         load(tmp_path, data)
 
 
-def test_unknown_key_in_sender_rules_file_fails(tmp_path):
+def test_unknown_key_in_sender_rules_file_fails(tmp_path: Path) -> None:
     (tmp_path / "rules.yaml").write_text(yaml.safe_dump({"sender_rule": {}}))
     data = minimal()
     data["pipeline"]["transform"]["sender_rules_file"] = "rules.yaml"
@@ -204,14 +212,14 @@ def test_unknown_key_in_sender_rules_file_fails(tmp_path):
         load(tmp_path, data)
 
 
-def test_missing_sender_rules_file_fails(tmp_path):
+def test_missing_sender_rules_file_fails(tmp_path: Path) -> None:
     data = minimal()
     data["pipeline"]["transform"]["sender_rules_file"] = "gone.yaml"
     with pytest.raises(ConfigError, match="gone.yaml"):
         load(tmp_path, data)
 
 
-def test_bad_rule_value_in_sender_rules_file_names_it(tmp_path):
+def test_bad_rule_value_in_sender_rules_file_names_it(tmp_path: Path) -> None:
     (tmp_path / "rules.yaml").write_text(yaml.safe_dump({"sender_rules": {"x.com": "spam"}}))
     data = minimal()
     data["pipeline"]["transform"]["sender_rules_file"] = "rules.yaml"
@@ -232,21 +240,23 @@ def test_bad_rule_value_in_sender_rules_file_names_it(tmp_path):
         ("load", "default_actions", ("star",)),
     ],
 )
-def test_loaded_config_refuses_assignment(tmp_path, section, field, value):
+def test_loaded_config_refuses_assignment(
+    tmp_path: Path, section: str | None, field: str, value: Any
+) -> None:
     config = load(tmp_path, minimal())
     target = getattr(config, section) if section else config
     with pytest.raises(ValidationError, match="frozen"):
         setattr(target, field, value)
 
 
-def test_escalation_and_paths_are_frozen():
+def test_escalation_and_paths_are_frozen() -> None:
     with pytest.raises(ValidationError, match="frozen"):
-        LabelEscalation().enabled = False
+        LabelEscalation().enabled = False  # type: ignore[misc]
     with pytest.raises(ValidationError, match="frozen"):
-        LabelPaths().llm_log_file = "x"
+        LabelPaths().llm_log_file = "x"  # type: ignore[misc]
 
 
-def test_loaded_collections_are_immutable(tmp_path):
+def test_loaded_collections_are_immutable(tmp_path: Path) -> None:
     data = minimal()
     data["pipeline"]["load"] = {"category_actions": {"main": ["apply_label"]}}
     config = load(tmp_path, data)
@@ -263,7 +273,7 @@ def test_loaded_collections_are_immutable(tmp_path):
     "where",
     [(), ("pipeline",), ("pipeline", "extract"), ("pipeline", "transform"), ("pipeline", "load")],
 )
-def test_unknown_key_fails(tmp_path, where):
+def test_unknown_key_fails(tmp_path: Path, where: Tuple[str, ...]) -> None:
     data = minimal()
     node = data
     for key in where:
@@ -273,7 +283,7 @@ def test_unknown_key_fails(tmp_path, where):
         load(tmp_path, data)
 
 
-def test_unknown_paths_key_fails(tmp_path):
+def test_unknown_paths_key_fails(tmp_path: Path) -> None:
     data = minimal()
     data["paths"] = {"llm_logfile": "x"}
     with pytest.raises(ConfigError, match="llm_logfile"):
@@ -284,40 +294,40 @@ def test_unknown_paths_key_fails(tmp_path):
     "section,key",
     [("extract", "lieer_maildir"), ("transform", "model"), ("transform", "categories")],
 )
-def test_required_value_missing_fails(tmp_path, section, key):
+def test_required_value_missing_fails(tmp_path: Path, section: str, key: str) -> None:
     data = minimal()
     del data["pipeline"][section][key]
     with pytest.raises(ConfigError, match=key):
         load(tmp_path, data)
 
 
-def test_missing_pipeline_block_fails(tmp_path):
+def test_missing_pipeline_block_fails(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="pipeline"):
         load(tmp_path, {})
 
 
-def test_bad_lieer_maildir_fails(tmp_path):
+def test_bad_lieer_maildir_fails(tmp_path: Path) -> None:
     data = minimal()
     data["pipeline"]["extract"]["lieer_maildir"] = "/abs/path"
     with pytest.raises(ConfigError, match="lieer_maildir"):
         load(tmp_path, data)
 
 
-def test_openai_service_fails(tmp_path):
+def test_openai_service_fails(tmp_path: Path) -> None:
     data = minimal()
     data["pipeline"]["transform"]["llm_service"] = "openai"
     with pytest.raises(ConfigError, match="llm_service"):
         load(tmp_path, data)
 
 
-def test_unknown_action_fails(tmp_path):
+def test_unknown_action_fails(tmp_path: Path) -> None:
     data = minimal()
     data["pipeline"]["load"] = {"category_actions": {"main": ["apply_label", "teleport"]}}
     with pytest.raises(ConfigError, match="teleport"):
         load(tmp_path, data)
 
 
-def test_unknown_tab_fails(tmp_path):
+def test_unknown_tab_fails(tmp_path: Path) -> None:
     data = minimal()
     data["pipeline"]["load"] = {"category_tab_map": {"main": "inbox"}}
     with pytest.raises(ConfigError, match="inbox"):
@@ -325,7 +335,7 @@ def test_unknown_tab_fails(tmp_path):
 
 
 @pytest.mark.parametrize("setting", ["category_actions", "category_tab_map"])
-def test_setting_for_an_unknown_category_fails(tmp_path, setting):
+def test_setting_for_an_unknown_category_fails(tmp_path: Path, setting: str) -> None:
     data = minimal()
     value = ["apply_label"] if setting == "category_actions" else "updates"
     data["pipeline"]["load"] = {setting: {"Marketing": value}}
@@ -333,14 +343,14 @@ def test_setting_for_an_unknown_category_fails(tmp_path, setting):
         load(tmp_path, data)
 
 
-def test_sender_rule_for_an_unknown_category_fails(tmp_path):
+def test_sender_rule_for_an_unknown_category_fails(tmp_path: Path) -> None:
     data = minimal()
     data["pipeline"]["transform"]["sender_rules"] = {"x.com": "spam"}
     with pytest.raises(ConfigError, match="x.com: spam"):
         load(tmp_path, data)
 
 
-def test_missing_file_fails(tmp_path):
+def test_missing_file_fails(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="nope.yaml"):
         LabelConfig.from_yaml(str(tmp_path / "nope.yaml"))
 
@@ -363,7 +373,7 @@ def test_missing_file_fails(tmp_path):
         ("pipeline", "load", "create_missing_labels"),
     ],
 )
-def test_removed_key_fails_with_its_name(tmp_path, path):
+def test_removed_key_fails_with_its_name(tmp_path: Path, path: Tuple[str, ...]) -> None:
     data = minimal()
     node = data
     for key in path[:-1]:
@@ -376,7 +386,7 @@ def test_removed_key_fails_with_its_name(tmp_path, path):
     assert "removed" in message
 
 
-def test_all_removed_keys_in_one_error(tmp_path):
+def test_all_removed_keys_in_one_error(tmp_path: Path) -> None:
     data = minimal()
     data["pipeline"]["sync"] = {"database_path": "x.db"}
     data["pipeline"]["extract"]["gmail_query"] = "in:inbox"
@@ -388,7 +398,7 @@ def test_all_removed_keys_in_one_error(tmp_path):
         assert key in message
 
 
-def test_the_old_pipeline_config_names_its_removed_keys():
+def test_the_old_pipeline_config_names_its_removed_keys() -> None:
     """The golden config of the old pipeline fails on exactly its removed keys."""
     from tests.test_golden_decisions import CONFIG_FILE
 
@@ -406,19 +416,25 @@ def test_the_old_pipeline_config_names_its_removed_keys():
 # --- validate-config --------------------------------------------------------------
 
 
-def validate(monkeypatch, capsys, path):
+def validate(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], path: Path
+) -> Tuple[int, CaptureResult[str]]:
     monkeypatch.setattr(sys, "argv", ["gmail-pipeline", "validate-config", str(path)])
     code = cli.main()
     return code, capsys.readouterr()
 
 
-def test_validate_config_ok_exits_0(tmp_path, monkeypatch, capsys):
+def test_validate_config_ok_exits_0(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     code, out = validate(monkeypatch, capsys, write(tmp_path, minimal()))
     assert code == 0
     assert "valid" in out.out
 
 
-def test_validate_config_unknown_key_exits_2(tmp_path, monkeypatch, capsys):
+def test_validate_config_unknown_key_exits_2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     data = minimal()
     data["pipeline"]["transform"]["modle"] = "x"
     code, out = validate(monkeypatch, capsys, write(tmp_path, data))
@@ -426,7 +442,9 @@ def test_validate_config_unknown_key_exits_2(tmp_path, monkeypatch, capsys):
     assert "modle" in out.err
 
 
-def test_validate_config_removed_key_exits_2(tmp_path, monkeypatch, capsys):
+def test_validate_config_removed_key_exits_2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     data = minimal()
     data["pipeline"]["sync"] = {}
     code, out = validate(monkeypatch, capsys, write(tmp_path, data))
@@ -435,7 +453,9 @@ def test_validate_config_removed_key_exits_2(tmp_path, monkeypatch, capsys):
     assert "removed" in out.err
 
 
-def test_validate_config_without_a_file_reads_the_cascade(tmp_path, monkeypatch, capsys):
+def test_validate_config_without_a_file_reads_the_cascade(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     write(tmp_path, minimal(), name="default.yml")
     write(tmp_path, {"pipeline": {"transform": {"model": "from-local"}}}, name="local.yml")
     monkeypatch.setattr("email_labeler.label_config.default_config_dir", lambda: str(tmp_path))
@@ -446,7 +466,9 @@ def test_validate_config_without_a_file_reads_the_cascade(tmp_path, monkeypatch,
     assert "from-local" in out.out
 
 
-def test_validate_config_missing_file_exits_2(tmp_path, monkeypatch, capsys):
+def test_validate_config_missing_file_exits_2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     code, out = validate(monkeypatch, capsys, tmp_path / "nope.yaml")
     assert code == 2
     assert "nope.yaml" in out.err

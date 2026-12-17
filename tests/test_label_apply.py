@@ -9,19 +9,21 @@ second by a stand-in script named notmuch.
 
 import json
 from pathlib import Path
+from typing import Any, Dict, Set
 
 import pytest
 
 from email_labeler.notmuch_mail import NotmuchError, apply
 from email_labeler.tag_lines import TAB_TAGS
-from tests.helpers.corpus import CORPUS
+from tests.helpers.corpus import CORPUS, NotmuchCorpus
+from tests.helpers.fake_llm import FakeLLMServer
 from tests.test_golden_decisions import GOLDEN_FILE
 from tests.test_label_dry_run import GOLDEN_DRY_RUN, run_cli, run_cli_err
 
 pytestmark = pytest.mark.notmuch
 
 
-def _expected_tags(before: set, actions: dict) -> set:
+def _expected_tags(before: Set[str], actions: Dict[str, Any]) -> Set[str]:
     """The tags a message should carry after its golden decision is applied."""
     tags = set(before) | set(actions["labels"])
     if actions["tab"]:
@@ -52,7 +54,13 @@ def _fake_notmuch(tmp_path: Path, real: str, fail_on: str) -> Path:
 # ------------------------------------------------------------ end to end
 
 
-def test_label_applies_the_golden_decisions(notmuch_db, ollama, config_file, monkeypatch, capsys):
+def test_label_applies_the_golden_decisions(
+    notmuch_db: NotmuchCorpus,
+    ollama: FakeLLMServer,
+    config_file: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     golden = json.loads(GOLDEN_FILE.read_text())
     before = {key: notmuch_db.tags(key) for key in CORPUS}
 
@@ -68,8 +76,12 @@ def test_label_applies_the_golden_decisions(notmuch_db, ollama, config_file, mon
 
 
 def test_label_cold_outreach_is_labeled_and_archived(
-    notmuch_db, ollama, config_file, monkeypatch, capsys
-):
+    notmuch_db: NotmuchCorpus,
+    ollama: FakeLLMServer,
+    config_file: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     code, _ = run_cli(monkeypatch, capsys, "label", "--config", str(config_file))
     assert code == 0
     tags = notmuch_db.tags("cold_outreach")
@@ -78,8 +90,13 @@ def test_label_cold_outreach_is_labeled_and_archived(
 
 
 def test_label_stops_when_notmuch_tag_fails_and_marks_nothing_done(
-    notmuch_db, ollama, config_file, tmp_path, monkeypatch, capsys
-):
+    notmuch_db: NotmuchCorpus,
+    ollama: FakeLLMServer,
+    config_file: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     before = notmuch_db.run("dump")
     monkeypatch.setenv("PATH", str(_fake_notmuch(tmp_path, notmuch_db.binary, fail_on="tag")))
 
@@ -93,20 +110,24 @@ def test_label_stops_when_notmuch_tag_fails_and_marks_nothing_done(
 # ------------------------------------------------------------ apply itself
 
 
-def test_apply_changes_the_tags_and_ignores_comments(notmuch_db):
+def test_apply_changes_the_tags_and_ignores_comments(notmuch_db: NotmuchCorpus) -> None:
     mid = CORPUS["personal"].message_id
     apply(["# main llm Dinner Saturday?", f"+main +personal -inbox -- id:{mid}"])
     assert notmuch_db.tags("personal") == {"main", "personal", "unread"}
 
 
-def test_apply_nothing_runs_nothing(notmuch_db, tmp_path, monkeypatch):
+def test_apply_nothing_runs_nothing(
+    notmuch_db: NotmuchCorpus, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     empty = tmp_path / "empty-bin"
     empty.mkdir()
     monkeypatch.setenv("PATH", str(empty))
     apply([])  # no notmuch needed, no error
 
 
-def test_apply_notmuch_missing_is_a_clear_error(notmuch_db, tmp_path, monkeypatch):
+def test_apply_notmuch_missing_is_a_clear_error(
+    notmuch_db: NotmuchCorpus, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     empty = tmp_path / "empty-bin"
     empty.mkdir()
     monkeypatch.setenv("PATH", str(empty))
@@ -114,7 +135,9 @@ def test_apply_notmuch_missing_is_a_clear_error(notmuch_db, tmp_path, monkeypatc
         apply([f"+main -- id:{CORPUS['personal'].message_id}"])
 
 
-def test_apply_nonzero_exit_is_a_clear_error(notmuch_db, tmp_path, monkeypatch):
+def test_apply_nonzero_exit_is_a_clear_error(
+    notmuch_db: NotmuchCorpus, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     before = notmuch_db.run("dump")
     monkeypatch.setenv("PATH", str(_fake_notmuch(tmp_path, notmuch_db.binary, fail_on="tag")))
     with pytest.raises(NotmuchError, match=r"exit 3.*database is locked"):

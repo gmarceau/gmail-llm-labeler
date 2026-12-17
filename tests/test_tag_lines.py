@@ -7,6 +7,7 @@ lines pinned at the bottom of this file.
 
 import json
 from pathlib import Path
+from typing import Any, Dict
 
 import pytest
 
@@ -24,8 +25,13 @@ from tests.helpers.corpus import CORPUS
 GOLDEN_FILE = Path(__file__).parent / "golden" / "decisions.json"
 
 
-def _decision(**overrides) -> TagDecision:
-    fields = dict(message_id="m@x.test", category="main", source="llm", subject="Hi")
+def _decision(**overrides: Any) -> TagDecision:
+    fields: Dict[str, Any] = {
+        "message_id": "m@x.test",
+        "category": "main",
+        "source": "llm",
+        "subject": "Hi",
+    }
     fields.update(overrides)
     return TagDecision(**fields)
 
@@ -33,19 +39,19 @@ def _decision(**overrides) -> TagDecision:
 # --- one test per action ---------------------------------------------------
 
 
-def test_category_only_adds_the_category_tag():
+def test_category_only_adds_the_category_tag() -> None:
     assert render_tag_line(_decision()) == "+main -- id:m@x.test"
 
 
-def test_archive_removes_inbox():
+def test_archive_removes_inbox() -> None:
     assert render_tag_line(_decision(archive=True)) == "+main -inbox -- id:m@x.test"
 
 
-def test_mark_as_read_removes_unread():
+def test_mark_as_read_removes_unread() -> None:
     assert render_tag_line(_decision(mark_as_read=True)) == "+main -unread -- id:m@x.test"
 
 
-def test_star_adds_flagged():
+def test_star_adds_flagged() -> None:
     assert render_tag_line(_decision(star=True)) == "+main +flagged -- id:m@x.test"
 
 
@@ -59,11 +65,11 @@ def test_star_adds_flagged():
         ("social", "social"),
     ],
 )
-def test_tab_adds_the_lieer_tab_tag(tab, tag):
+def test_tab_adds_the_lieer_tab_tag(tab: str, tag: str) -> None:
     assert render_tag_line(_decision(tab=tab)) == f"+main +{tag} -- id:m@x.test"
 
 
-def test_tab_table_is_the_lieer_one():
+def test_tab_table_is_the_lieer_one() -> None:
     assert TAB_TAGS == {
         "primary": "personal",
         "updates": "updates",
@@ -73,12 +79,12 @@ def test_tab_table_is_the_lieer_one():
     }
 
 
-def test_unknown_tab_is_rejected():
+def test_unknown_tab_is_rejected() -> None:
     with pytest.raises(ValueError, match="tab"):
         render_tag_line(_decision(tab="spam"))
 
 
-def test_every_action_together_in_a_fixed_order():
+def test_every_action_together_in_a_fixed_order() -> None:
     line = render_tag_line(
         _decision(
             category="newsletter",
@@ -92,19 +98,19 @@ def test_every_action_together_in_a_fixed_order():
     assert line == "+newsletter +extra +forums +flagged -inbox -unread -- id:m@x.test"
 
 
-def test_extra_labels_are_added_once_and_the_category_comes_first():
+def test_extra_labels_are_added_once_and_the_category_comes_first() -> None:
     line = render_tag_line(_decision(category="main", labels=("other", "main", "other")))
     assert line == "+main +other -- id:m@x.test"
 
 
-def test_cold_outreach_keeps_label_and_archive():
+def test_cold_outreach_keeps_label_and_archive() -> None:
     line = render_tag_line(
         _decision(category="cold-outreach", labels=("cold-outreach",), archive=True)
     )
     assert line == "+cold-outreach -inbox -- id:m@x.test"
 
 
-def test_render_puts_the_comment_line_before_the_tag_line():
+def test_render_puts_the_comment_line_before_the_tag_line() -> None:
     lines = render(_decision(category="transaction", source="rule", subject="Your receipt"))
     assert lines == ["# transaction rule Your receipt", "+transaction -- id:m@x.test"]
 
@@ -112,7 +118,7 @@ def test_render_puts_the_comment_line_before_the_tag_line():
 # --- escaping: tags ----------------------------------------------------------
 
 
-def test_plain_tag_is_not_encoded():
+def test_plain_tag_is_not_encoded() -> None:
     assert encode_tag("cold-outreach") == "cold-outreach"
 
 
@@ -127,24 +133,24 @@ def test_plain_tag_is_not_encoded():
         ("tab\tx", "tab%09x"),
     ],
 )
-def test_tag_special_characters_are_hex_encoded(tag, encoded):
+def test_tag_special_characters_are_hex_encoded(tag: str, encoded: str) -> None:
     assert encode_tag(tag) == encoded
 
 
 @pytest.mark.parametrize("tag", ["", "a\nb", "a\rb", "a\x00b"])
-def test_empty_tag_or_line_break_in_tag_is_rejected(tag):
+def test_empty_tag_or_line_break_in_tag_is_rejected(tag: str) -> None:
     with pytest.raises(ValueError):
         encode_tag(tag)
 
 
-def test_category_with_a_space_is_encoded_in_the_line():
+def test_category_with_a_space_is_encoded_in_the_line() -> None:
     assert render_tag_line(_decision(category="low prio")) == "+low%20prio -- id:m@x.test"
 
 
 # --- escaping: message id query ----------------------------------------------
 
 
-def test_plain_id_is_not_quoted():
+def test_plain_id_is_not_quoted() -> None:
     assert quote_id_query("abc.123@mail.example.com") == "id:abc.123@mail.example.com"
 
 
@@ -157,22 +163,22 @@ def test_plain_id_is_not_quoted():
         ("a\tb@x", 'id:"a\tb@x"'),
     ],
 )
-def test_id_needing_quotes_is_quoted_xapian_style(message_id, query):
+def test_id_needing_quotes_is_quoted_xapian_style(message_id: str, query: str) -> None:
     assert quote_id_query(message_id) == query
 
 
-def test_inner_double_quote_not_at_start_is_left_alone():
+def test_inner_double_quote_not_at_start_is_left_alone() -> None:
     # Xapian needs quoting only for whitespace, ')' or a leading '"'.
     assert quote_id_query('a"b@x') == 'id:a"b@x'
 
 
-def test_percent_in_id_is_not_hex_encoded():
+def test_percent_in_id_is_not_hex_encoded() -> None:
     # Only tags are hex-decoded by notmuch; the query is taken literally.
     assert quote_id_query("100%@x") == "id:100%@x"
 
 
 @pytest.mark.parametrize("message_id", ["", "a\nb@x", "a\rb@x", "a\x00b@x", "<a@x>"])
-def test_unusable_id_is_rejected(message_id):
+def test_unusable_id_is_rejected(message_id: str) -> None:
     with pytest.raises(ValueError):
         quote_id_query(message_id)
 
@@ -180,16 +186,16 @@ def test_unusable_id_is_rejected(message_id):
 # --- the comment line ----------------------------------------------------------
 
 
-def test_comment_line_flattens_line_breaks_in_the_subject():
+def test_comment_line_flattens_line_breaks_in_the_subject() -> None:
     comment = render_comment(_decision(subject="Re: hello\r\n  world\nagain"))
     assert comment == "# main llm Re: hello world again"
 
 
-def test_comment_line_with_empty_subject_has_no_trailing_space():
+def test_comment_line_with_empty_subject_has_no_trailing_space() -> None:
     assert render_comment(_decision(subject="")) == "# main llm"
 
 
-def test_comment_line_keeps_odd_characters_since_notmuch_ignores_it():
+def test_comment_line_keeps_odd_characters_since_notmuch_ignores_it() -> None:
     assert render_comment(_decision(subject='50% "off" #1')) == '# main llm 50% "off" #1'
 
 
@@ -227,7 +233,7 @@ EXPECTED_GOLDEN_LINES = {
 }
 
 
-def test_golden_decisions_render_to_the_expected_lines():
+def test_golden_decisions_render_to_the_expected_lines() -> None:
     golden = json.loads(GOLDEN_FILE.read_text())
     rendered = {}
     for key, entry in golden.items():

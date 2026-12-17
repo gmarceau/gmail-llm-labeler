@@ -20,7 +20,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Callable, Dict, Mapping, Protocol, Tuple
+from typing import Callable, Dict, Mapping, Protocol, Sequence, Tuple
 
 from bs4 import BeautifulSoup
 
@@ -33,14 +33,13 @@ from .gmail_utils import (
     strip_reply_prefix,
 )
 
-if TYPE_CHECKING:  # pipeline/__init__ imports the transform stage, which imports this module
-    from .pipeline.config import TransformConfig
-
 logger = logging.getLogger(__name__)
 
 __all__ = [
     "BASE_CONFIDENCE",
+    "ClassifySettings",
     "Decision",
+    "EscalationSettings",
     "Mail",
     "build_email_content",
     "build_signals",
@@ -69,6 +68,36 @@ class Mail(Protocol):
     sender: str
     content: str
     headers: Dict[str, str]
+
+
+class EscalationSettings(Protocol):
+    """The escalation settings classification reads."""
+
+    @property
+    def enabled(self) -> bool: ...
+    @property
+    def body_head_lines(self) -> int: ...
+
+
+class ClassifySettings(Protocol):
+    """The transform settings classification reads. Both the old pipeline's
+    TransformConfig and label's LabelTransform have these (read-only here, so
+    a frozen model and a list or a tuple all fit)."""
+
+    @property
+    def categories(self) -> Sequence[str]: ...
+    @property
+    def sender_rules(self) -> Mapping[str, str]: ...
+    @property
+    def personal_domains(self) -> Sequence[str]: ...
+    @property
+    def llm_body_mode(self) -> str: ...
+    @property
+    def llm_body_head_lines(self) -> int: ...
+    @property
+    def max_content_length(self) -> int: ...
+    @property
+    def escalation(self) -> EscalationSettings: ...
 
 
 Categorize = Callable[[str], Tuple[str, str]]
@@ -139,7 +168,7 @@ def strip_html(html_content: str) -> str:
 
 def classify_email(
     email: Mail,
-    config: TransformConfig,
+    config: ClassifySettings,
     categorize: Categorize,
     *,
     strip: Strip = strip_html,
@@ -212,7 +241,7 @@ def sender_rule(sender: str, sender_rules: Mapping[str, str]) -> Tuple[str, str]
     return None
 
 
-def sender_shortcut(sender: str, config: TransformConfig) -> Decision | None:
+def sender_shortcut(sender: str, config: ClassifySettings) -> Decision | None:
     """Known-sender shortcut: sender_rules takes precedence over the LLM.
 
     Returns None (falling through to the LLM) if neither the sender's address nor its
@@ -237,7 +266,7 @@ def sender_shortcut(sender: str, config: TransformConfig) -> Decision | None:
 
 def build_email_content(
     email: Mail,
-    config: TransformConfig,
+    config: ClassifySettings,
     body_mode: str | None = None,
     body_head_lines: int | None = None,
     *,
@@ -279,7 +308,7 @@ def build_email_content(
     return email_content, bool(signals_block)
 
 
-def is_ruled_or_personal_sender(sender: str, config: TransformConfig) -> bool:
+def is_ruled_or_personal_sender(sender: str, config: ClassifySettings) -> bool:
     """Whether the user has already made a judgment about this sender: a
     personal/freemail domain match, or a sender_rules entry for its exact
     address or its registered domain.
@@ -295,7 +324,7 @@ def is_ruled_or_personal_sender(sender: str, config: TransformConfig) -> bool:
     )
 
 
-def should_escalate(email: Mail, config: TransformConfig, *, strip: Strip = strip_html) -> bool:
+def should_escalate(email: Mail, config: ClassifySettings, *, strip: Strip = strip_html) -> bool:
     """Whether a header-only `main` verdict warrants a body-head second pass.
 
     Only for an unruled company-domain sender: sender-rule shortcut hits never
@@ -320,7 +349,7 @@ def should_escalate(email: Mail, config: TransformConfig, *, strip: Strip = stri
     return True
 
 
-def build_signals(email: Mail, config: TransformConfig) -> str:
+def build_signals(email: Mail, config: ClassifySettings) -> str:
     """Deterministic advisory signals for the LLM, or "" when not applicable.
 
     Only emails that would otherwise reach the LLM as unruled company-domain

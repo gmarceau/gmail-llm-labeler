@@ -13,6 +13,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import Iterable, List, Tuple
 
 import pytest
 import yaml
@@ -20,7 +21,8 @@ import yaml
 import email_labeler.llm_service as llm_service_module
 from email_labeler.pipeline import cli
 from email_labeler.tag_lines import TagDecision, render
-from tests.helpers.corpus import CORPUS
+from tests.helpers.corpus import CORPUS, NotmuchCorpus
+from tests.helpers.fake_llm import FakeLLMServer
 from tests.test_golden_decisions import GOLDEN_FILE
 
 GOLDEN_DRY_RUN = Path(__file__).parent / "golden" / "dry_run.txt"
@@ -28,12 +30,16 @@ GOLDEN_DRY_RUN = Path(__file__).parent / "golden" / "dry_run.txt"
 pytestmark = pytest.mark.notmuch
 
 
-def run_cli(monkeypatch, capsys, *args):
+def run_cli(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], *args: str
+) -> Tuple[int, str]:
     code, out, _ = run_cli_err(monkeypatch, capsys, *args)
     return code, out
 
 
-def run_cli_err(monkeypatch, capsys, *args):
+def run_cli_err(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], *args: str
+) -> Tuple[int, str, str]:
     """Like run_cli, with stderr too: where the entry point prints a CLIError."""
     monkeypatch.setattr(sys, "argv", ["gmail-pipeline", *args])
     code = cli.main()
@@ -41,11 +47,17 @@ def run_cli_err(monkeypatch, capsys, *args):
     return code, captured.out, captured.err
 
 
-def _newest_first(keys):
+def _newest_first(keys: Iterable[str]) -> List[str]:
     return sorted(keys, key=lambda k: CORPUS[k].date, reverse=True)
 
 
-def test_label_dry_run_prints_the_golden_lines(notmuch_db, ollama, config_file, monkeypatch, capsys):
+def test_label_dry_run_prints_the_golden_lines(
+    notmuch_db: NotmuchCorpus,
+    ollama: FakeLLMServer,
+    config_file: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     code, out = run_cli(monkeypatch, capsys, "label", "--config", str(config_file), "--dry-run")
     assert code == 0
 
@@ -57,8 +69,12 @@ def test_label_dry_run_prints_the_golden_lines(notmuch_db, ollama, config_file, 
 
 
 def test_label_dry_run_agrees_with_the_old_pipeline(
-    notmuch_db, ollama, config_file, monkeypatch, capsys
-):
+    notmuch_db: NotmuchCorpus,
+    ollama: FakeLLMServer,
+    config_file: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     code, out = run_cli(monkeypatch, capsys, "label", "--config", str(config_file), "--dry-run")
     assert code == 0
 
@@ -75,14 +91,26 @@ def test_label_dry_run_agrees_with_the_old_pipeline(
     assert out.splitlines() == expected
 
 
-def test_label_dry_run_writes_no_tag(notmuch_db, ollama, config_file, monkeypatch, capsys):
+def test_label_dry_run_writes_no_tag(
+    notmuch_db: NotmuchCorpus,
+    ollama: FakeLLMServer,
+    config_file: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     before = notmuch_db.run("dump")
     code, _ = run_cli(monkeypatch, capsys, "label", "--config", str(config_file), "--dry-run")
     assert code == 0
     assert notmuch_db.run("dump") == before
 
 
-def test_label_dry_run_limit_counts_messages(notmuch_db, ollama, config_file, monkeypatch, capsys):
+def test_label_dry_run_limit_counts_messages(
+    notmuch_db: NotmuchCorpus,
+    ollama: FakeLLMServer,
+    config_file: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     code, out = run_cli(
         monkeypatch, capsys, "label", "--config", str(config_file), "--dry-run", "--limit", "2"
     )
@@ -91,7 +119,13 @@ def test_label_dry_run_limit_counts_messages(notmuch_db, ollama, config_file, mo
     assert out.splitlines() == full[:4]  # two messages, two lines each
 
 
-def test_label_needs_lieer_maildir(notmuch_db, ollama, config_file, monkeypatch, capsys):
+def test_label_needs_lieer_maildir(
+    notmuch_db: NotmuchCorpus,
+    ollama: FakeLLMServer,
+    config_file: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     data = yaml.safe_load(config_file.read_text())
     del data["pipeline"]["extract"]["lieer_maildir"]
     config_file.write_text(yaml.safe_dump(data))
@@ -104,7 +138,13 @@ def test_label_needs_lieer_maildir(notmuch_db, ollama, config_file, monkeypatch,
     assert ollama.request_count == 0
 
 
-def test_label_without_notmuch_exits_2(notmuch_db, ollama, config_file, monkeypatch, capsys):
+def test_label_without_notmuch_exits_2(
+    notmuch_db: NotmuchCorpus,
+    ollama: FakeLLMServer,
+    config_file: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     monkeypatch.setenv("PATH", "/nonexistent")
     code, out, err = run_cli_err(
         monkeypatch, capsys, "label", "--config", str(config_file), "--dry-run"
@@ -115,7 +155,7 @@ def test_label_without_notmuch_exits_2(notmuch_db, ollama, config_file, monkeypa
     assert ollama.request_count == 0
 
 
-def test_label_errors_are_cli_errors():
+def test_label_errors_are_cli_errors() -> None:
     from email_labeler.config import ConfigError
     from email_labeler.errors import CLIError
     from email_labeler.label import TooManyFailures
@@ -126,8 +166,12 @@ def test_label_errors_are_cli_errors():
 
 
 def test_llm_failure_skips_that_message_and_exits_1(
-    notmuch_db, ollama, config_file, monkeypatch, capsys
-):
+    notmuch_db: NotmuchCorpus,
+    ollama: FakeLLMServer,
+    config_file: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     from tests.helpers.fake_llm import FakeReply
 
     ollama.script([FakeReply(status=500)])  # the newest message (bad_filename) fails
@@ -137,7 +181,7 @@ def test_llm_failure_skips_that_message_and_exits_1(
     assert out.splitlines() == full[2:]
 
 
-def test_unknown_action_is_a_config_error():
+def test_unknown_action_is_a_config_error() -> None:
     from email_labeler.config import ConfigError
     from email_labeler.label import decision_for
     from email_labeler.pipeline.config import LoadConfig
@@ -150,8 +194,13 @@ def test_unknown_action_is_a_config_error():
 
 
 def test_label_writes_the_llm_logs_to_the_configs_paths(
-    notmuch_db, ollama, config_file, tmp_path, monkeypatch, capsys
-):
+    notmuch_db: NotmuchCorpus,
+    ollama: FakeLLMServer,
+    config_file: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     """The LLM logs go where --config's paths: block says, not to the paths
     config.py resolved at import from CONFIG_FILE (bead gmail-llm-labeler-cdj.7).
 
@@ -176,13 +225,19 @@ def test_label_writes_the_llm_logs_to_the_configs_paths(
 
     assert (logs / "llm.json").read_text().strip()
     assert (logs / "errors.log").read_text().strip()
-    assert not Path(llm_service_module.LLM_LOG_FILE).exists()
-    assert not Path(llm_service_module.ERROR_LOG_FILE).exists()
+    # from-imported into llm_service, where isolate_llm_logs patches them
+    assert not Path(getattr(llm_service_module, "LLM_LOG_FILE")).exists()  # noqa: B009
+    assert not Path(getattr(llm_service_module, "ERROR_LOG_FILE")).exists()  # noqa: B009
 
 
 def test_label_without_paths_logs_to_the_default_log_dir(
-    notmuch_db, ollama, config_file, tmp_path, monkeypatch, capsys
-):
+    notmuch_db: NotmuchCorpus,
+    ollama: FakeLLMServer,
+    config_file: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     """With no paths: block, the LLM logs go to the default log directory
     (~/.local/share/gmail-llm-labeler/logs, here redirected to tmp_path by the
     autouse isolate_llm_logs fixture). LLM_LOG_FILE and ERROR_LOG_FILE are not
@@ -198,7 +253,8 @@ def test_label_without_paths_logs_to_the_default_log_dir(
     code, _ = run_cli(monkeypatch, capsys, "label", "--config", str(config_file), "--dry-run")
     assert code == 1
 
-    logs = Path(label_module.get_default_log_dir())
+    # from-imported into label, where isolate_llm_logs patches it
+    logs = Path(getattr(label_module, "get_default_log_dir")())  # noqa: B009
     assert str(logs).startswith(str(tmp_path))
     assert (logs / "llm_interactions.json").read_text().strip()
     assert (logs / "categorization_errors.log").read_text().strip()

@@ -25,14 +25,14 @@ nothing about whether the LLM is back.
 """
 
 import logging
-from typing import List, Optional, Sequence, TextIO, Tuple
+from typing import List, Mapping, Optional, Protocol, Sequence, TextIO, Tuple
 
 from plumbum import local
 
 from .classify import classify_email
 from .config import ConfigError, get_default_log_dir
 from .errors import CLIError
-from .label_config import LabelConfig, LabelLoad, LabelPaths
+from .label_config import LabelConfig, LabelPaths
 from .llm_service import LLMService
 from .notmuch_mail import apply, search
 from .pipeline.base import EmailRecord
@@ -62,8 +62,20 @@ def exclude_done(query: str, categories: Sequence[str]) -> str:
     return f"({query}) and not ({done})"
 
 
+class LoadSettings(Protocol):
+    """The load settings decision_for reads. Both LabelLoad and the old
+    pipeline's LoadConfig have these (read-only here, so lists and tuples fit)."""
+
+    @property
+    def category_actions(self) -> Mapping[str, Sequence[str]]: ...
+    @property
+    def default_actions(self) -> Sequence[str]: ...
+    @property
+    def category_tab_map(self) -> Mapping[str, str]: ...
+
+
 def decision_for(
-    message_id: str, subject: str, category: str, source: str, load: LabelLoad
+    message_id: str, subject: str, category: str, source: str, load: LoadSettings
 ) -> TagDecision:
     """The tag changes for a category, from the load settings (as the old load stage).
 

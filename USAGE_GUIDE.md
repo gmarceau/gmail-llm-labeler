@@ -74,7 +74,11 @@ command, with and without `--dry-run`:
 venv/bin/python -m pytest --no-cov tests/test_label_dry_run.py tests/test_label_apply.py tests/test_label_idempotence.py tests/test_label_abort.py
 ```
 
-Today: 28 passed.
+Today: 31 passed.
+
+Before handing off a change to `label`, run `task check`: ruff and
+`mypy --strict` on the `label` modules and their tests, then the whole test
+suite.
 
 ### What it reads
 

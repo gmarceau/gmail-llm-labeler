@@ -24,11 +24,11 @@ import os
 import shutil
 import subprocess
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from email.message import EmailMessage
 from email.utils import format_datetime
-from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 LIEER_ACCOUNT = "test.gmail"
 OTHER_MAILDIR = "linkedin"
@@ -241,7 +241,7 @@ class NotmuchCorpus:
         out = self.run("search", "--output=files", f"id:{CORPUS[key].message_id}")
         return sorted(Path(line) for line in out.splitlines() if line)
 
-    def tags(self, key: str) -> set:
+    def tags(self, key: str) -> Set[str]:
         out = self.run("search", "--output=tags", f"id:{CORPUS[key].message_id}")
         return set(out.split())
 

@@ -6,7 +6,7 @@ tests (tests/test_pipeline_stages.py) keep guarding the same logic through the
 old stage until the cutover.
 """
 
-from typing import List, Tuple
+from typing import Any, Dict, List, Tuple
 
 import pytest
 
@@ -20,9 +20,9 @@ RECRUITER_BODY = (
 )
 
 
-def _config(**overrides) -> TransformConfig:
+def _config(**overrides: Any) -> TransformConfig:
     """Production-shaped transform config (see conftest.production_like_config)."""
-    values = {
+    values: Dict[str, Any] = {
         "categories": ["transaction", "newsletter", "marketing", "cold-outreach", "main"],
         "personal_domains": ["gmail.com"],
         "sender_rules": {},
@@ -33,8 +33,8 @@ def _config(**overrides) -> TransformConfig:
     return TransformConfig(**values)
 
 
-def _email(**overrides) -> EmailRecord:
-    values = {
+def _email(**overrides: Any) -> EmailRecord:
+    values: Dict[str, Any] = {
         "id": "e1",
         "subject": "Guillaume, love your background!",
         "sender": "Kenn Peters <kenn@thalolabs.com>",
@@ -49,7 +49,7 @@ def _email(**overrides) -> EmailRecord:
 class FakeLLM:
     """Answers from a list and records each prompt it was given."""
 
-    def __init__(self, *answers: Tuple[str, str]):
+    def __init__(self, *answers: Tuple[str, str]) -> None:
         self.answers = list(answers)
         self.prompts: List[str] = []
 
@@ -63,10 +63,10 @@ def identity(text: str) -> str:
 
 
 class TestStripHtml:
-    def test_tags_removed_and_whitespace_collapsed(self):
+    def test_tags_removed_and_whitespace_collapsed(self) -> None:
         assert classify.strip_html("<p>Hello</p>\n\n<b>world</b>") == "Hello world"
 
-    def test_image_placeholders_by_size(self):
+    def test_image_placeholders_by_size(self) -> None:
         html = (
             '<img width="1" height="1">'
             '<img width="600" height="300">'
@@ -80,22 +80,22 @@ class TestStripHtml:
             "[IMAGE 100%x50] [IMAGE: logo] [IMAGE]"
         )
 
-    def test_plain_text_image_marker_normalized(self):
+    def test_plain_text_image_marker_normalized(self) -> None:
         assert classify.strip_html("see [image: Company Logo] here") == "see [IMAGE: Company Logo] here"
 
 
 class TestSenderRule:
-    def test_address_rule_wins_over_domain_rule(self):
+    def test_address_rule_wins_over_domain_rule(self) -> None:
         rules = {"kenn@thalolabs.com": "cold-outreach", "thalolabs.com": "newsletter"}
         assert classify.sender_rule(_email().sender, rules) == ("kenn@thalolabs.com", "cold-outreach")
 
-    def test_domain_rule(self):
+    def test_domain_rule(self) -> None:
         assert classify.sender_rule("x@news.substack.com", {"substack.com": "newsletter"}) == (
             "substack.com",
             "newsletter",
         )
 
-    def test_no_rule(self):
+    def test_no_rule(self) -> None:
         assert classify.sender_rule("x@example.com", {"substack.com": "newsletter"}) is None
 
 
@@ -109,13 +109,13 @@ class TestRuledOrPersonal:
             ("b@unknown.io", False),
         ],
     )
-    def test_gate(self, sender, expected):
+    def test_gate(self, sender: str, expected: bool) -> None:
         config = _config(sender_rules={"kenn@thalolabs.com": "main", "repucci.org": "main"})
         assert classify.is_ruled_or_personal_sender(sender, config) is expected
 
 
 class TestBuildEmailContent:
-    def test_header_only_strips_reply_prefix_and_adds_signals(self):
+    def test_header_only_strips_reply_prefix_and_adds_signals(self) -> None:
         email = _email(subject="Re: Fwd: Guillaume, love your background!", sender="Kenn <kenn@talent-gtm.com>")
         content, signals = classify.build_email_content(email, _config(), strip=identity)
         assert content.startswith("Subject: Guillaume, love your background!\nFrom: Kenn <kenn@talent-gtm.com>\n")
@@ -123,34 +123,34 @@ class TestBuildEmailContent:
         assert "Signals" in content
         assert "Series A" not in content
 
-    def test_personal_sender_gets_no_signals(self):
+    def test_personal_sender_gets_no_signals(self) -> None:
         content, signals = classify.build_email_content(
             _email(sender="friend@gmail.com"), _config(), strip=identity
         )
         assert signals is False
         assert "Signals" not in content
 
-    def test_head_mode_keeps_first_lines(self):
+    def test_head_mode_keeps_first_lines(self) -> None:
         content, _ = classify.build_email_content(
             _email(), _config(llm_body_mode="head", llm_body_head_lines=3), strip=identity
         )
         assert "We are a Series A stealth startup" in content
         assert "Are you open to a brief chat?" not in content
 
-    def test_override_of_mode_and_lines(self):
+    def test_override_of_mode_and_lines(self) -> None:
         content, _ = classify.build_email_content(
             _email(), _config(), body_mode="head", body_head_lines=1, strip=identity
         )
         assert content.endswith("\n\nHi Guillaume")
 
-    def test_full_mode_truncates_long_body(self):
+    def test_full_mode_truncates_long_body(self) -> None:
         email = _email(content="a" * 700 + "z" * 300)
         content, _ = classify.build_email_content(
             email, _config(llm_body_mode="full", max_content_length=100), strip=identity
         )
         assert content.endswith("a" * 70 + "\n\n...[middle content truncated]...\n\n" + "z" * 30)
 
-    def test_default_strip_is_strip_html(self):
+    def test_default_strip_is_strip_html(self) -> None:
         content, _ = classify.build_email_content(
             _email(content="<p>Hello</p><p>there</p>"), _config(llm_body_mode="head")
         )
@@ -158,17 +158,17 @@ class TestBuildEmailContent:
 
 
 class TestSmartTruncate:
-    def test_short_content_unchanged(self):
+    def test_short_content_unchanged(self) -> None:
         assert classify.smart_truncate("abc", 10) == "abc"
 
-    def test_keeps_70_percent_head_and_30_percent_tail(self):
+    def test_keeps_70_percent_head_and_30_percent_tail(self) -> None:
         assert classify.smart_truncate("a" * 20 + "b" * 20, 10) == (
             "a" * 7 + "\n\n...[middle content truncated]...\n\n" + "b" * 3
         )
 
 
 class TestShouldEscalate:
-    def test_unruled_company_sender_with_body(self):
+    def test_unruled_company_sender_with_body(self) -> None:
         assert classify.should_escalate(_email(), _config(), strip=identity) is True
 
     @pytest.mark.parametrize(
@@ -182,13 +182,15 @@ class TestShouldEscalate:
             ({}, {"content": "   "}),
         ],
     )
-    def test_not_escalated(self, config_overrides, email_overrides):
+    def test_not_escalated(
+        self, config_overrides: Dict[str, Any], email_overrides: Dict[str, Any]
+    ) -> None:
         assert (
             classify.should_escalate(_email(**email_overrides), _config(**config_overrides), strip=identity)
             is False
         )
 
-    def test_body_that_strips_to_nothing(self):
+    def test_body_that_strips_to_nothing(self) -> None:
         assert classify.should_escalate(_email(content="<img>"), _config(), strip=lambda c: "") is False
 
 
@@ -205,12 +207,12 @@ class TestConfidence:
             ("newsletter", "x" * 250, 0.9),
         ],
     )
-    def test_confidence(self, category, explanation, expected):
+    def test_confidence(self, category: str, explanation: str, expected: float) -> None:
         assert classify.calculate_confidence(category, explanation) == expected
 
 
 class TestClassifyEmail:
-    def test_sender_rule_skips_the_llm(self):
+    def test_sender_rule_skips_the_llm(self) -> None:
         llm = FakeLLM()
         counts: List[str] = []
         decision = classify.classify_email(
@@ -222,7 +224,7 @@ class TestClassifyEmail:
         assert llm.prompts == []
         assert counts == ["transform_sender_shortcut"]
 
-    def test_invalid_rule_category_falls_through_to_llm(self):
+    def test_invalid_rule_category_falls_through_to_llm(self) -> None:
         llm = FakeLLM(("newsletter", "digest"))
         decision = classify.classify_email(
             _email(), _config(sender_rules={"kenn@thalolabs.com": "bogus", "thalolabs.com": "marketing"}), llm
@@ -231,7 +233,7 @@ class TestClassifyEmail:
         assert decision.source == "llm"
         assert decision.category == "newsletter"
 
-    def test_llm_answer(self):
+    def test_llm_answer(self) -> None:
         llm = FakeLLM(("newsletter", "a digest"))
         counts: List[str] = []
         decision = classify.classify_email(_email(), _config(), llm, strip=identity, count=counts.append)
@@ -242,7 +244,7 @@ class TestClassifyEmail:
         assert len(llm.prompts) == 1
         assert counts == ["transform_llm_calls", "transform_signals_injected"]
 
-    def test_main_from_unruled_company_sender_escalates_with_body_head(self):
+    def test_main_from_unruled_company_sender_escalates_with_body_head(self) -> None:
         llm = FakeLLM(("main", "looks personal"), ("cold-outreach", "recruiter"))
         counts: List[str] = []
         config = _config(escalation=EscalationConfig(body_head_lines=3))
@@ -254,14 +256,14 @@ class TestClassifyEmail:
         assert "Are you open to a brief chat?" not in llm.prompts[1]
         assert counts[-1] == "transform_escalation_second_pass"
 
-    def test_main_from_personal_sender_is_final(self):
+    def test_main_from_personal_sender_is_final(self) -> None:
         llm = FakeLLM(("main", "a friend"))
         decision = classify.classify_email(_email(sender="friend@gmail.com"), _config(), llm, strip=identity)
         assert decision.category == "main"
         assert decision.source == "llm"
         assert len(llm.prompts) == 1
 
-    def test_unknown_category_becomes_main(self):
+    def test_unknown_category_becomes_main(self) -> None:
         llm = FakeLLM(("Bills", "?"))
         decision = classify.classify_email(_email(sender="friend@gmail.com"), _config(), llm)
         assert decision.category == "main"
