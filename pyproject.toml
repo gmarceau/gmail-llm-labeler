@@ -5,9 +5,9 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "gmail-llm-labeler"
 version = "0.1.0"
-description = "An intelligent Gmail email labeling system using LLMs"
+description = "Reads mail through notmuch, asks an LLM for a category, writes the result back as notmuch tags"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.12"  # misty-config
 license = {text = "MIT"}
 authors = [
     {name = "Your Name", email = "your.email@example.com"}
@@ -17,49 +17,32 @@ classifiers = [
     "Intended Audience :: Developers",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.9",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
 ]
 dependencies = [
-    "google-api-python-client>=2.0.0",
-    "google-auth>=2.0.0",
-    "google-auth-oauthlib>=0.4.0",
-    "google-auth-httplib2>=0.1.0",
     "openai>=1.0.0",
     "httpx>=0.24.0",
     "plumbum>=1.8.0",
-    "python-dotenv>=0.19.0",
-    "click>=8.0.0",
-    "rich>=10.0.0",
     "pydantic>=2.0.0",
     "beautifulsoup4>=4.9.0",
     "PyYAML>=6.0.0",
-    "progress>=1.6",
     "pydash>=8.0.0",
     "tldextract>=3.0.0",
+    "misty-config @ git+https://github.com/gmarceau/misty-config-py@v0.3.0",
 ]
 
 [project.optional-dependencies]
 dev = [
     "pytest>=7.0.0",
-    "pytest-cov>=4.0.0",
-    "pytest-mock>=3.0.0",
-    "pytest-asyncio>=0.21.0",
     "black>=25.0.0",
     "ruff>=0.1.0",
     "mypy>=1.0.0",
     "types-PyYAML>=6.0.0",
     "types-beautifulsoup4>=4.0.0",
-    "pre-commit>=3.0.0",
-]
-ollama = [
-    "ollama>=0.1.0",
 ]
 
 [project.scripts]
-gmail-pipeline = "email_labeler.pipeline.cli:main"
+gmail-llm = "email_labeler.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
@@ -69,53 +52,9 @@ exclude = ["tests*"]
 [tool.setuptools.package-data]
 email_labeler = ["py.typed"]
 
-[tool.pytest.ini_options]
-minversion = "7.0"
-testpaths = ["tests"]
-python_files = ["test_*.py", "*_test.py"]
-python_classes = ["Test*"]
-python_functions = ["test_*"]
-addopts = [
-    "-ra",
-    "--strict-markers",
-    "--strict-config",
-    "--cov=email_labeler",
-    "--cov-branch",
-    "--cov-report=term-missing",
-    "--cov-report=html",
-    "--cov-report=xml",
-]
-markers = [
-    "slow: marks tests as slow (deselect with '-m \"not slow\"')",
-    "integration: marks tests as integration tests",
-    "unit: marks tests as unit tests",
-]
-
-[tool.coverage.run]
-source = ["email_labeler"]
-branch = true
-omit = [
-    "*/tests/*",
-    "*/__init__.py",
-    "*/conftest.py",
-]
-
-[tool.coverage.report]
-exclude_lines = [
-    "pragma: no cover",
-    "def __repr__",
-    "def __str__",
-    "raise AssertionError",
-    "raise NotImplementedError",
-    "if __name__ == .__main__.:",
-    "if TYPE_CHECKING:",
-    "class .*\\bProtocol\\):",
-    "@abstractmethod",
-]
-
 [tool.black]
 line-length = 100
-target-version = ['py39', 'py310', 'py311', 'py312']
+target-version = ['py312']
 include = '\.pyi?$'
 extend-exclude = '''
 /(
@@ -133,7 +72,7 @@ extend-exclude = '''
 
 [tool.ruff]
 line-length = 100
-target-version = "py39"
+target-version = "py312"
 
 [tool.ruff.lint]
 select = [
@@ -155,31 +94,12 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401"]  # unused imports
 "tests/*" = ["B017"]  # pytest.raises(Exception) is acceptable in tests
-"email_labeler/pipeline/orchestrator.py" = ["B012"]  # return in finally is intentional
 
 [tool.ruff.lint.isort]
 known-first-party = ["email_labeler"]
 
 [tool.mypy]
-python_version = "3.9"
-warn_return_any = true
-warn_unused_configs = true
-disallow_untyped_defs = false
-disallow_any_unimported = false
-no_implicit_optional = true
-warn_redundant_casts = true
-warn_unused_ignores = true
-warn_no_return = true
-check_untyped_defs = true
-strict_equality = true
-exclude = ["gmail_llm/"]
-
-[[tool.mypy.overrides]]
-module = [
-    "google.*",
-    "googleapiclient.*",
-    "google_auth_oauthlib.*",
-    "ollama.*",
-    "plumbum.*",
-]
-ignore_missing_imports = true
+python_version = "3.12"
+plugins = ["pydantic.mypy"]
+explicit_package_bases = true
+strict = true

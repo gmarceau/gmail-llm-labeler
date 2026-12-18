@@ -1,247 +1,122 @@
-# Email Labeler Test Suite
+# Tests
 
-This directory contains a comprehensive pytest test suite for the email_labeler package. The tests cover all major components and use dependency injection for clean, isolated testing.
+Tests pin what can be seen from outside: a message goes in, tags come out.
+They use the real `notmuch` program wherever it can run. Only two things are
+faked: the LLM server, and failures that are hard to cause (notmuch missing,
+notmuch failing).
 
-## Structure
+No test touches real mail, the real notmuch database, a real API key or the
+network.
 
-```
-tests/
-├── conftest.py                    # Shared fixtures and test configuration
-├── test_database.py              # EmailDatabase class tests
-├── test_email_processor.py       # EmailProcessor class tests  
-├── test_llm_service.py           # LLMService class tests
-├── test_pipeline_stages.py       # Pipeline stage tests
-├── test_pipeline_orchestrator.py # Pipeline orchestrator tests
-├── test_cli.py                   # CLI argument parsing and execution tests
-└── README.md                     # This file
-```
+## Run the tests
 
-## Running Tests
-
-### Prerequisites
-
-Install required packages:
-```bash
-pip install pytest pytest-cov pytest-mock
-```
-
-### Basic Usage
-
-Run all tests:
-```bash
-pytest
-# or
-python run_tests.py
-```
-
-Run tests with coverage:
-```bash
-pytest --cov=email_labeler --cov-report=term-missing --cov-report=html
-```
-
-Run specific test files:
-```bash
-pytest tests/test_database.py
-pytest tests/test_llm_service.py -v
-```
-
-Run tests matching a pattern:
-```bash
-pytest -k "test_categorize"
-pytest -k "database"
-```
-
-### Using Test Runner Script
-
-The project includes a convenient test runner script:
+Run from the repo root.
 
 ```bash
-# Run all tests
-python run_tests.py
-
-# Run tests matching a pattern
-python run_tests.py --pattern database
-
-# Run tests with specific markers
-python run_tests.py --marker unit
-
-# Show help
-python run_tests.py --help
+venv/bin/python -m pytest
 ```
 
-### Test Markers
+Runs everything except the live tests. Today: 484 passed, in about 30
+seconds. `task test` runs the same command, and `task check` runs ruff and
+`mypy --strict` first.
 
-Tests are organized using pytest markers:
-
-- `unit`: Fast unit tests with mocked dependencies
-- `integration`: Integration tests with real components
-- `slow`: Tests that take longer to run
-- `external`: Tests requiring external services (Gmail API, LLM services)
-- `database`: Tests requiring database operations
-- `gmail`: Tests requiring Gmail API access
-- `llm`: Tests requiring LLM services
-
-Run specific marker groups:
-```bash
-pytest -m "unit"
-pytest -m "not external"
-pytest -m "database or gmail"
-```
-
-## Test Coverage
-
-The test suite aims for comprehensive coverage of:
-
-### Core Components
-- **EmailDatabase**: Database operations, connection management, data persistence
-- **EmailProcessor**: Gmail API operations, email retrieval, label management
-- **LLMService**: Email categorization, both OpenAI and Ollama backends
-
-### Pipeline Components
-- **ExtractStage**: Email extraction from Gmail API
-- **TransformStage**: Email categorization using LLM
-- **LoadStage**: Saving results to database
-- **SyncStage**: Label synchronization with Gmail
-- **EmailPipeline**: Orchestration, error handling, metrics collection
-
-### CLI
-- **CLI**: Argument parsing, execution modes, error handling
-
-## Test Patterns and Best Practices
-
-### Fixture Usage
-
-Tests use pytest fixtures for common setup:
-
-```python
-def test_example(email_database, mock_gmail_client):
-    # email_database and mock_gmail_client are injected fixtures
-    pass
-```
-
-### Mocking External Dependencies
-
-External services are mocked to ensure tests are fast and reliable:
-
-```python
-def test_llm_categorization(llm_service, mock_openai_client):
-    # LLM client is mocked, responses are controlled
-    mock_openai_client.chat.completions.create.return_value = mock_response
-```
-
-### Parametrized Tests
-
-Tests use parametrization for testing multiple scenarios:
-
-```python
-@pytest.mark.parametrize("category,expected_label", [
-    ("Work", "Work"),
-    ("Personal", "Personal"),
-    ("Newsletter", "Newsletter"),
-])
-def test_category_mapping(category, expected_label):
-    # Test runs for each parameter combination
-    pass
-```
-
-### Error Handling Tests
-
-Tests verify proper error handling:
-
-```python
-def test_api_error_handling(email_processor, mock_gmail_client):
-    mock_gmail_client.side_effect = HttpError(...)
-    
-    with pytest.raises(HttpError):
-        email_processor.get_emails()
-```
-
-## Shared Fixtures
-
-The `conftest.py` file provides shared fixtures:
-
-- **Database fixtures**: `temp_database`, `mock_sqlite_connection`, `email_database`
-- **API client fixtures**: `mock_gmail_client`, `mock_openai_client`
-- **Data fixtures**: `sample_email_records`, `sample_enriched_email_records`
-- **Configuration fixtures**: `pipeline_config`, `pipeline_context`
-- **Component fixtures**: `llm_service`, `email_processor`
-
-## Test Data
-
-Tests use realistic but controlled test data:
-
-```python
-sample_email = EmailRecord(
-    id="msg123",
-    subject="Weekly Team Meeting",
-    sender="boss@company.com",
-    content="Please join the weekly team meeting tomorrow at 2 PM.",
-    received_date="2024-01-01T10:00:00Z"
-)
-```
-
-## Configuration
-
-Test configuration is in `pytest.ini`:
-
-- Test discovery patterns
-- Coverage settings
-- Marker definitions
-- Warning filters
-
-## Continuous Integration
-
-Tests are designed to run reliably in CI environments:
-
-- No external dependencies required
-- Deterministic test data
-- Proper resource cleanup
-- Fast execution with mocked services
-
-## Debugging Tests
-
-For debugging test failures:
+One file, or tests by name:
 
 ```bash
-# Run with detailed output
-pytest -vv --tb=long
-
-# Run and drop into debugger on failure
-pytest --pdb
-
-# Run specific test with maximum verbosity
-pytest tests/test_database.py::TestEmailDatabase::test_init_with_connection -vv
+venv/bin/python -m pytest tests/test_tag_lines.py
+venv/bin/python -m pytest -k cold_outreach
 ```
 
-## Test Development Guidelines
+## The five layers
 
-When adding new tests:
+Cheapest first. A behavior is tested at the lowest layer that can show it.
 
-1. Use existing fixtures when possible
-2. Mock external dependencies
-3. Test both success and failure paths
-4. Include edge cases
-5. Use descriptive test names
-6. Add appropriate markers
-7. Ensure tests are independent and can run in any order
+| # | Layer | What it checks | Files |
+|---|-------|----------------|-------|
+| 1 | Unit | Pure logic, no I/O: sender rules, headers, escalation, answer parsing, tag lines, config checks | `test_classify.py`, `test_headers.py`, `test_tag_lines.py`, `test_label_config.py`, `test_default_config.py`, `test_llm_service.py`, `test_llm_log.py` |
+| 2 | Backend contract | One set of tests run against both LLM backends, each talking to the fake LLM server | `test_backend_contract.py`, `test_llm_backend.py` |
+| 3 | notmuch | Code that runs the real `notmuch` on the throwaway database | `test_notmuch_mail.py` |
+| 4 | End to end | The command line on the throwaway database and the fake LLM server | `test_label_dry_run.py`, `test_label_apply.py`, `test_label_idempotence.py`, `test_label_abort.py`, `test_on_demand_backend.py`, `test_review_senders.py`, `test_cli.py` |
+| 5 | Live | Real mail or a real LLM, run only when the user starts it | none yet |
 
-## Performance
+Beside the layers, some tests guard the repo itself: `test_harness.py` and
+`test_live_data_guard.py` test the fixtures below, `test_golden_record.py`
+tests the golden record, and `test_repo_hygiene.py`, `test_no_gmail_api.py`
+and `test_no_direct_openai.py` check that nothing unused came back.
 
-The test suite is designed for speed:
+## Markers
 
-- All external services are mocked
-- Database operations use in-memory SQLite
-- Minimal test data
-- Efficient fixture reuse
+Both are declared in `pytest.ini`.
 
-Typical run time for full suite: ~30 seconds
+**`notmuch`**: the test needs the `notmuch` program. Without it the test is
+skipped, not failed.
 
-## Maintenance
+```bash
+venv/bin/python -m pytest -m notmuch
+venv/bin/python -m pytest -m "not notmuch and not live"
+```
 
-To maintain test quality:
+Today the first gives 71 passed and the second 413 passed.
 
-- Run tests before committing changes
-- Keep test coverage above 80%
-- Update tests when modifying code
-- Remove obsolete tests
-- Regularly review and refactor test code
+**`live`**: the test uses real mail or a real LLM. `pytest.ini` leaves these
+out of every default run (`-m "not live"`), and the network guard is off for
+them.
+
+```bash
+venv/bin/python -m pytest -m live
+```
+
+There is no live test yet, so this selects nothing and pytest exits with
+code 5.
+
+A `-m` on the command line replaces the one in `pytest.ini`. So
+`-m "not notmuch"` alone would also select live tests: write
+`-m "not notmuch and not live"`.
+
+## Fixtures
+
+The fixtures are in `conftest.py`; the code behind them is in `helpers/`.
+
+- **`notmuch_db`**: a throwaway notmuch database built under pytest's
+  `tmp_path` (`helpers/corpus.py`). It holds 9 made-up messages, one per
+  case: personal mail, a recruiter, a message that is already tagged, a
+  known sender, bulk mail, a receipt, one message with two files, a file
+  with an odd name, and one message outside lieer's Maildir that must never
+  be tagged. The fixture points `NOTMUCH_CONFIG` at it and fails unless
+  notmuch's database path is under `tmp_path`.
+- **`fake_llm`**: a fake LLM server on `127.0.0.1` (`helpers/fake_llm.py`).
+  It answers ollama's `/api/chat` and OpenRouter's `/v1/chat/completions`.
+  A test scripts the answers with `fake_llm.script([...])` or
+  `fake_llm.answer_by(fn)`, and reads what was asked in `fake_llm.requests`.
+- **`ollama`**: `fake_llm` in the place of ollama, with the answers of the
+  golden record.
+- **`config_file`**: the golden config, set to the throwaway database.
+- **`dummy_key_file`**: a made-up API key in a file. Tests search logs and
+  errors for it to prove the key does not leak.
+
+Three guards run for every test: `block_network` refuses any connection that
+does not go to this machine, `no_live_data_access` fails a test that opens a
+file under `~/.local/share/gmail-llm-labeler`, and `isolate_llm_logs` sends
+the LLM logs to `tmp_path`.
+
+## Golden files
+
+`tests/golden/` holds recorded answers that tests compare against.
+
+- `decisions.json`: for each of the 9 messages, the category, where it came
+  from (`rule`, `llm` or `escalated`) and the actions. It is a fixed record,
+  made before the rewrite: `label` must reproduce it.
+- `label_config.yaml`: the config those decisions were made with.
+- `dry_run.txt`: the output of `label --dry-run`.
+- `review_senders.yaml`: the output of `review-senders`.
+
+A failing golden test means the behavior changed. The normal fix is in the
+code. Rewrite the two output files only when the change is wanted:
+
+```bash
+UPDATE_GOLDEN=1 venv/bin/python -m pytest tests/test_label_dry_run.py tests/test_review_senders.py
+git diff tests/golden/
+```
+
+With no change in behavior the second command prints nothing. Otherwise read
+the diff line by line, and say in the commit message why each line changed.

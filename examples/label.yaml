@@ -1,0 +1,53 @@
+# A small config for gmail-llm.
+#
+#   venv/bin/gmail-llm label --config examples/label.yaml --dry-run
+#   venv/bin/gmail-llm label --config examples/label.yaml
+#
+# 'label' reads mail through notmuch, asks the LLM for a category, and
+# writes the tags with notmuch. With --dry-run it only prints them.
+# See USAGE_GUIDE.md for the commands and docs/CONFIGURATION.md for every key.
+pipeline:
+  extract:
+    # lieer's Maildir, relative to notmuch's database.path
+    # (see: notmuch config get database.path). Required. Only mail under this
+    # directory is read.
+    lieer_maildir: me.gmail/mail
+    # Which mail to classify, as a notmuch query. The default is the inbox
+    # minus two labels kept out of triage. Mail that already has a category
+    # tag is always left out, whatever this query says.
+    notmuch_query: "tag:inbox"
+
+  transform:
+    llm_service: "ollama"
+    model: "qwen2.5:7b"
+    timeout: 45
+    # Stop the run after this many LLM failures in a row. 5 is the default.
+    max_consecutive_failures: 5
+    categories:
+      - "transaction"
+      - "newsletter"
+      - "marketing"
+      - "cold-outreach"
+      - "main"
+    # A known sender gets its category with no LLM call.
+    sender_rules:
+      substack.com: newsletter
+    personal_domains:
+      - gmail.com
+
+  load:
+    # Category -> Gmail inbox tab. The tab is written as a tag
+    # (primary is the tag 'personal').
+    category_tab_map:
+      transaction: updates
+      newsletter: forums
+      marketing: updates
+      main: primary
+    # Actions for one category; the others get default_actions.
+    category_actions:
+      cold-outreach:
+        - "apply_label"
+        - "archive"
+    default_actions:
+      - "apply_label"
+      - "apply_category_tab"

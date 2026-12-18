@@ -1,232 +1,262 @@
 # Gmail LLM Labeler
 
-An intelligent Gmail email labeling system that uses Large Language Models (LLMs) to automatically categorize and label emails.
+`gmail-llm` sorts Gmail mail into categories with an LLM. It reads the mail
+from a local copy, through [notmuch](https://notmuchmail.org/), and writes
+each category back as a notmuch tag. [lieer](https://github.com/gauteh/lieer)
+(`gmi`) syncs the mail down from Gmail and the tags back up as Gmail labels.
 
-## Prerequisites
+`gmail-llm` itself never talks to Gmail, and it keeps no database: a message
+is done when it carries a category tag.
 
-Before you begin, you'll need:
+## How it works
 
-1. **Python 3.8+** installed
-2. **Gmail account** with access to Gmail API
-3. **LLM provider** - choose one:
-   - OpenAI API key (requires paid account)
-   - Ollama installed locally (free, runs on your machine)
-4. **Google Cloud Project** with Gmail API enabled (see setup below)
+1. `gmi pull` brings new mail into lieer's Maildir, and notmuch indexes it.
+2. `gmail-llm label` asks notmuch for the inbox mail that has no category tag
+   yet.
+3. For each message it picks one category:
+   - a sender rule, when the sender is known: no LLM call;
+   - otherwise one LLM call that sees the subject, the sender and a few mail
+     headers, not the body;
+   - when that call answers `main` for a company sender with no rule, a
+     second call that also sees the first 10 lines of the body.
+4. It writes the tags with `notmuch tag --batch`: the category, the Gmail
+   inbox tab, and `-inbox` for a category you chose to archive.
+5. `gmi push` turns the tags into Gmail labels.
 
-## Installation
+`bin/gmail-llm-labeler` runs steps 1 to 5 in one go (see Scheduled runs).
 
-### For Development
+## What you need
+
+- Python 3.12 or newer.
+- `notmuch` on your PATH.
+- lieer, set up for your Gmail account (see Mail setup).
+- [Ollama](https://ollama.com/), with the model named in the config. The
+  default is `granite4.2:8b`:
+
+  ```bash
+  ollama pull granite4.2:8b
+  ```
+
+- Optional: an OpenRouter API key, for `label --backend openrouter` only.
+
+## Install
 
 ```bash
-# Clone the repository
-git clone https://github.com/ColeMurray/gmail-llm-labeler.git
+git clone https://github.com/gmarceau/gmail-llm-labeler.git
 cd gmail-llm-labeler
-
-# Create virtual environment
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
-
-# Install in editable mode with development dependencies
-pip install -e ".[dev]"
+python3 -m venv venv
+venv/bin/pip install -e ".[dev]"
 ```
 
-### For Production
+This puts the command at `venv/bin/gmail-llm`. Keep the install editable
+(`-e`): the command finds the `config/` directory through the repo it was
+installed from.
 
-```bash
-# Install package
-pip install .
+## Mail setup
 
-# Or with optional Ollama support
-pip install ".[ollama]"
-```
+lieer does the Google sign-in; `gmail-llm` needs none. The full notmuch and
+lieer setup on macOS, from the Google OAuth client to the first tag round
+trip, is in
+[SETUP.md](https://github.com/gmarceau/emacs-bagatelle--notmuch-lieer-pandoc-openrouter/blob/main/SETUP.md)
+of emacs-bagatelle--notmuch-lieer-pandoc-openrouter. In short:
 
-## Gmail API Setup
-
-To access your Gmail account, you need to create OAuth 2.0 credentials in Google Cloud Platform.
-
-### Step 1: Create a Google Cloud Project
-
-1. Go to [Google Cloud Console](https://console.cloud.google.com/)
-2. Click **Select a project** → **New Project**
-3. Enter a project name (e.g., "Gmail LLM Labeler")
-4. Click **Create**
-
-### Step 2: Enable Gmail API
-
-1. In your project, go to **APIs & Services** → **Library**
-2. Search for "Gmail API"
-3. Click on **Gmail API**
-4. Click **Enable**
-
-### Step 3: Configure OAuth Consent Screen
-
-1. Go to **APIs & Services** → **OAuth consent screen**
-2. Choose **External** (unless you have a Google Workspace)
-3. Click **Create**
-4. Fill in the required fields:
-   - **App name**: Gmail LLM Labeler
-   - **User support email**: Your email
-   - **Developer contact email**: Your email
-5. Click **Save and Continue**
-6. **Scopes**: Click **Add or Remove Scopes**
-   - Search and add: `https://www.googleapis.com/auth/gmail.modify`
-   - This allows reading and modifying labels
-7. Click **Save and Continue**
-8. **Test users**: Add your Gmail address
-9. Click **Save and Continue**
-
-### Step 4: Create OAuth Client ID
-
-1. Go to **APIs & Services** → **Credentials**
-2. Click **Create Credentials** → **OAuth client ID**
-3. Choose **Application type**: Desktop app
-4. **Name**: Gmail LLM Labeler
-5. Click **Create**
-6. Click **Download JSON** - save this as `credentials.json` in your project root
-7. Click **OK**
-
-### Step 5: First Run Authentication
-
-The first time you run the application, it will:
-
-1. Open your browser for authentication
-2. Ask you to sign in to Google
-3. Show a warning "Google hasn't verified this app" - click **Continue** (safe, it's your app)
-4. Grant permissions to modify Gmail
-5. Generate a `token.json` file for future runs
-
-**Note**: Both `credentials.json` and `token.json` are already in `.gitignore` and will never be committed.
+1. Set up lieer for your account (`gmi init`, `gmi pull`) and run `notmuch new`
+   so notmuch indexes its Maildir.
+2. Name that Maildir in `config/local.yml` (`pipeline.extract.lieer_maildir`,
+   see Configuration below).
 
 ## Configuration
 
-Create a `.env` file in the project root with your LLM provider settings:
+The settings are in `config/default.yml`, with your own `config/local.yml`
+(gitignored) merged over it. No `.env` file is read. Two things to do before
+the first run, from the repo root:
 
-### Option A: Using OpenAI
+1. Write `config/local.yml` with lieer's Maildir, relative to notmuch's mail
+   root (`notmuch config get database.path`):
 
-```env
-OPENAI_API_KEY=your_openai_api_key_here
+   ```yaml
+   pipeline:
+     extract:
+       lieer_maildir: me.gmail/mail
+   ```
+
+2. Create the sender rules file. `default.yml` reads the rules from
+   `sender_rules.yaml` in the repo root. That file is gitignored because it
+   holds real addresses. Start it with no rule and the freemail domains you
+   get personal mail from:
+
+   ```yaml
+   sender_rules: {}
+   personal_domains:
+     - gmail.com
+   ```
+
+   On a domain listed in `personal_domains`, each address is a different
+   person: a rule names one address, and the second LLM call is skipped.
+
+Then check the config:
+
+```bash
+venv/bin/gmail-llm validate-config
 ```
 
-### Option B: Using Ollama (Local)
+The default categories are `transaction`, `newsletter`, `marketing`,
+`cold-outreach` and `main`. The category names, the prompt that describes
+them and the tags written for each one are all in `config/default.yml`;
+change them in `config/local.yml`. Read the prompt before your first run: it
+names its author's newsletters and family.
 
-Select Ollama in your pipeline config (`transform.llm_service: ollama`,
-`transform.model: gpt-oss:20b` — see `examples/pipeline_config_local.yaml`).
-Only the endpoint is configured via `.env`:
-
-```env
-OLLAMA_BASE_URL=http://localhost:11434/v1
-```
-
-> **Note**: The `credentials.json` file handles Gmail authentication. You don't need to set `GOOGLE_CLIENT_ID` or `GOOGLE_CLIENT_SECRET` in `.env`.
-
-### Advanced Configuration
-
-For detailed configuration options including file paths, YAML configuration, and platform-specific defaults, see [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
+To use one file instead of the two, pass `--config FILE` to any command.
+[examples/label.yaml](examples/label.yaml) is a small commented one. Every
+key is described in [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 
 ## Usage
 
-### Command Line Interface
-
-After installation, use the `gmail-pipeline` command:
+Look first, then write:
 
 ```bash
-# Show available commands
-gmail-pipeline --help
-
-# Run the complete pipeline
-gmail-pipeline run
-
-# Run with a custom config file
-gmail-pipeline run --config examples/pipeline_config_local.yaml
-
-# Run in dry-run mode (no changes)
-gmail-pipeline run --dry-run
-
-# Run in preview mode
-gmail-pipeline run --preview
-
-# Show metrics from last run
-gmail-pipeline show-metrics
-
-# Validate configuration file
-gmail-pipeline validate-config examples/pipeline_config_local.yaml
-
-# Generate a sample configuration
-gmail-pipeline generate-config --output my_config.yaml
+venv/bin/gmail-llm label --dry-run     # print the tag changes, write nothing
+venv/bin/gmail-llm label               # classify the new mail and write the tags
 ```
 
-## Testing
+Both print two lines per message: a comment with the category, where it came
+from and the subject, then the tag changes that were written.
 
-Run the test suite:
+```
+# newsletter rule New post: notes on gardening
++newsletter +forums -personal -updates -promotions -social -- id:sender-rule@corpus.test
+```
+
+You can run `label` as often as you like. A second run finds nothing left to
+do.
+
+The other commands only read:
 
 ```bash
-# Run all tests with coverage
-pytest
-
-# Run specific test file
-pytest tests/test_database.py
-
-# Run with verbose output
-pytest -v
-
-# Run only unit tests
-pytest -m unit
-
-# Run only integration tests
-pytest -m integration
+venv/bin/gmail-llm review-senders      # senders with no rule yet, as YAML
+venv/bin/gmail-llm validate-config     # check the config
+venv/bin/gmail-llm llm-log days        # LLM calls per day, from the logs
 ```
 
-## Project Structure
+Run `review-senders` every two weeks or so. It lists the senders of the last
+4 weeks that no sender rule covers. Pick a category for the ones you know and
+add them to `sender_rules` in `sender_rules.yaml`, by domain or by address:
+
+```yaml
+sender_rules:
+  substack.com: newsletter
+  alice.friend@gmail.com: main
+personal_domains:
+  - gmail.com
+```
+
+After that, `label` gives their mail a category with no LLM call.
+
+The Taskfile wraps the usual calls: `task dry-run`, `task run`,
+`task review-senders` and `task validate-config`.
+[USAGE_GUIDE.md](USAGE_GUIDE.md) walks through each command, with its
+output, its exit codes and what to do when something goes wrong.
+
+### The two LLMs
+
+- **ollama** is the default. It runs on your machine, and no mail leaves it.
+  `label` starts `ollama serve` itself when the server is down.
+- **openrouter** is a paid service on the internet. The subject, sender and
+  headers of each message it classifies are sent there, and sometimes the
+  top of the body.
+
+Only the flag picks openrouter, for that one run:
+
+```bash
+venv/bin/gmail-llm label --dry-run --backend openrouter
+```
+
+A config file that names openrouter is refused, so a run you did not start
+yourself can never send mail out. The API key is read from a file that holds
+the key and nothing else, by default `~/.config/eca/openrouter.key`.
+
+### What it writes
+
+- Tags in notmuch. No message file and no Gmail label is changed.
+- Two log files, under `~/.local/share/gmail-llm-labeler/logs/` unless the
+  config says otherwise. They hold message text, so keep them private.
+
+## Scheduled runs
+
+`bin/gmail-llm-labeler` is the one command to schedule. It runs, in order:
+
+1. `gmi sync`: push your own tag edits, then pull the new mail;
+2. `gmail-llm label`, with the local ollama only;
+3. `gmi push`: the new tags go to Gmail as labels.
+
+It stops at the first step that fails and prints `FAILED: <step>` on stderr.
+When `label` exits 1 (some messages got no category) it still pushes the
+tags it wrote, then exits 1. When a run is already going, a second one exits
+0 at once and does nothing.
+
+It finds lieer's repo from the config: the parent of `lieer_maildir`, under
+notmuch's `database.path`. It needs `yq`, and finds `gmi` in
+`~/.local/bin` and `notmuch` in `/opt/homebrew/bin` even when the scheduler
+gives it a short PATH.
+
+On this Mac a Shortcuts personal automation runs it on a timer, with a Run
+Shell Script action that calls the script by its full path. To stop the
+scheduled runs, open Shortcuts, then Automation, and turn that automation
+off; turn it back on to start them again. To run one cycle by hand:
+
+```bash
+bin/gmail-llm-labeler
+```
+
+## Tests
+
+```bash
+task check                                 # ruff, mypy --strict, the whole suite
+task test -- tests/test_label_config.py    # some tests only
+```
+
+The tests build a throwaway notmuch database of made-up messages and a fake
+LLM server. They touch no real mail, no real key and no network.
+[tests/README.md](tests/README.md) has the details.
+
+## Project layout
 
 ```
 gmail-llm-labeler/
-├── email_labeler/               # Main package
-│   ├── __init__.py
-│   ├── database.py              # Database operations
-│   ├── email_processor.py       # Gmail API operations
-│   ├── gmail_utils.py           # Gmail utility functions
-│   ├── llm_service.py           # LLM service interface
-│   ├── metrics.py               # Metrics tracking
-│   └── pipeline/                # ETL pipeline module
-│       ├── __init__.py
-│       ├── base.py              # Base classes
-│       ├── cli.py               # Command-line interface
-│       ├── config.py            # Configuration
-│       ├── extract_stage.py     # Extract stage
-│       ├── load_stage.py        # Load stage
-│       ├── orchestrator.py      # Pipeline orchestrator
-│       ├── sync_stage.py        # Sync stage
-│       └── transform_stage.py   # Transform stage
-├── tests/                       # Test suite
-│   ├── conftest.py              # Shared fixtures
-│   ├── test_cli.py
-│   ├── test_database.py
-│   ├── test_email_processor.py
-│   ├── test_llm_service.py
-│   ├── test_pipeline_orchestrator.py
-│   └── test_pipeline_stages.py
-├── docs/                        # Documentation
-│   └── CONFIGURATION.md         # Configuration guide
-├── examples/                    # Example configurations
-│   ├── example_config.yaml      # Example pipeline config
-│   └── pipeline_config_local.yaml  # Local development config
-├── pyproject.toml               # Project configuration
-├── setup.py                     # Setup script
-├── pytest.ini                   # Pytest configuration
-└── README.md                    # This file
+├── email_labeler/
+│   ├── cli.py                 # gmail-llm and its subcommands
+│   ├── label.py               # label: search, classify, write the tags
+│   ├── label_config.py        # the config, one pydantic model
+│   ├── config.py              # the default log directory
+│   ├── errors.py              # CLIError: printed, then exit code 2
+│   ├── classify.py            # sender rules, LLM input, escalation
+│   ├── headers.py             # header and sender helpers
+│   ├── notmuch_mail.py        # reading mail and writing tags with notmuch
+│   ├── tag_lines.py           # the lines of notmuch tag --batch
+│   ├── review_senders.py      # review-senders
+│   ├── llm_log.py             # llm-log
+│   ├── llm_service.py         # prompts, answer parsing, LLM logs
+│   ├── llm_backend.py         # what a backend must do
+│   ├── ollama_backend.py      # local ollama
+│   └── openrouter_backend.py  # OpenRouter, on demand only
+├── bin/gmail-llm-labeler      # the scheduled cycle: gmi sync, label, gmi push
+├── config/default.yml         # the default config
+├── examples/label.yaml        # a small commented config
+├── docs/CONFIGURATION.md      # every config key
+├── USAGE_GUIDE.md             # every command
+├── tests/                     # the pytest suite
+├── Taskfile.yml
+└── pyproject.toml
 ```
 
-## Features
+## Credits
 
-- **Gmail Integration**: Fetches emails directly from Gmail using the Gmail API
-- **LLM Categorization**: Uses OpenAI GPT or Ollama for intelligent email categorization
-- **Automatic Labeling**: Applies Gmail labels based on categories
-- **ETL Pipeline**: Robust Extract-Transform-Load pipeline for batch processing
-- **Database Tracking**: SQLite database for tracking processed emails
-- **Metrics & Monitoring**: Built-in metrics tracking and reporting
-- **Dry Run Mode**: Test categorization without applying labels
-- **Comprehensive Testing**: Full test suite with pytest
+This repo started as a fork of
+[gmail-llm-labeler](https://github.com/ColeMurray/gmail-llm-labeler) by Cole
+Murray. Thank you, Cole, for the idea of sorting a Gmail inbox with an LLM,
+and for the original code: the LLM service and the classification pipeline
+this tool grew from.
 
 ## License
 
-MIT
+MIT. See [LICENSE](LICENSE).

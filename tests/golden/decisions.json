@@ -1,0 +1,99 @@
+{
+  "already_categorized": {
+    "skipped": "already carries a category label; the Gmail query excluded it"
+  },
+  "bad_filename": {
+    "actions": {
+      "archive": false,
+      "labels": [
+        "main"
+      ],
+      "mark_as_read": false,
+      "star": false,
+      "tab": "primary"
+    },
+    "category": "main",
+    "source": "llm"
+  },
+  "cold_outreach": {
+    "actions": {
+      "archive": true,
+      "labels": [
+        "cold-outreach"
+      ],
+      "mark_as_read": false,
+      "star": false,
+      "tab": null
+    },
+    "category": "cold-outreach",
+    "source": "escalated"
+  },
+  "outside_lieer": {
+    "skipped": "not Gmail mail (another Maildir); the old pipeline read only Gmail"
+  },
+  "personal": {
+    "actions": {
+      "archive": false,
+      "labels": [
+        "main"
+      ],
+      "mark_as_read": false,
+      "star": false,
+      "tab": "primary"
+    },
+    "category": "main",
+    "source": "llm"
+  },
+  "sender_rule": {
+    "actions": {
+      "archive": false,
+      "labels": [
+        "newsletter"
+      ],
+      "mark_as_read": false,
+      "star": false,
+      "tab": "forums"
+    },
+    "category": "newsletter",
+    "source": "rule"
+  },
+  "tab_routed": {
+    "actions": {
+      "archive": false,
+      "labels": [
+        "marketing"
+      ],
+      "mark_as_read": false,
+      "star": false,
+      "tab": "updates"
+    },
+    "category": "marketing",
+    "source": "llm"
+  },
+  "transaction": {
+    "actions": {
+      "archive": false,
+      "labels": [
+        "transaction"
+      ],
+      "mark_as_read": false,
+      "star": false,
+      "tab": "updates"
+    },
+    "category": "transaction",
+    "source": "llm"
+  },
+  "two_files": {
+    "actions": {
+      "archive": false,
+      "labels": [
+        "main"
+      ],
+      "mark_as_read": false,
+      "star": false,
+      "tab": "primary"
+    },
+    "category": "main",
+    "source": "llm"
+  }
+}

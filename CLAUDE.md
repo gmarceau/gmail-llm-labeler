@@ -60,18 +60,37 @@ This protocol applies when ending a Beads implementation workflow. It is subordi
 
 ## Build & Test
 
-_Add your build and test commands here_
-
 ```bash
-# Example:
-# npm install
-# npm test
+pip install -e ".[dev]"   # once, in venv/
+task check                # ruff, mypy --strict, then the whole test suite
+task test -- tests/test_label_config.py   # some tests only
 ```
+
+The tests use a throwaway notmuch database and a fake LLM server
+(`tests/conftest.py`, `tests/helpers/`). They never touch real mail, a real
+key or the network. Never run a command against the real mail (`/opt/mail`)
+or the real OpenRouter unless the user asks.
 
 ## Architecture Overview
 
-_Add a brief overview of your project architecture_
+One command, `gmail-llm` (`email_labeler/cli.py`): `label`, `review-senders`,
+`validate-config`, `llm-log`. `label` reads mail through notmuch
+(`notmuch_mail.py`), picks a category with a sender rule or an LLM
+(`classify.py`, `llm_service.py`), and writes notmuch tags (`tag_lines.py`).
+lieer syncs the tags to Gmail. State lives in the tags: no database.
+
+Two LLM backends behind `llm_backend.py`: ollama (local, the default) and
+openrouter (remote). Only the flag `--backend openrouter` picks openrouter; a
+config file that names it is refused.
+
+The config is one pydantic model (`label_config.py`): `config/default.yml`
+with `config/local.yml` merged over it, or the file given with `--config`.
 
 ## Conventions & Patterns
 
-_Add your project-specific conventions here_
+- Docs: USAGE_GUIDE.md (the commands) and docs/CONFIGURATION.md (every key).
+  Plain words, short sentences. Run each command a doc shows, on the
+  throwaway database, before you commit the doc.
+- A wrong config fails at load. A command that cannot do its job raises a
+  `CLIError` and exits with code 2.
+- Tests pin what is seen from outside: a message goes in, tags come out.

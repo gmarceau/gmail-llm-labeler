@@ -1,0 +1,70 @@
+"""Keep the test suite out of the live data dir (~/.local/share/gmail-llm-labeler).
+
+The default paths (the LLM logs 'label' writes when its config sets no paths:)
+are under the live data dir (email_labeler.config.get_default_data_dir).
+install() adds a Python audit hook that refuses, for the whole pytest
+process, any open() / os.open() of a path under a protected root, raising
+LiveDataAccessError. Code under test may catch and log that error, so each
+refusal is also appended to `violations`; tests/conftest.py fails the test that
+caused one.
+
+Directory creation is not refused: a mkdir with exist_ok changes nothing
+when the directory already exists.
+"""
+
+import os
+import sys
+from typing import Any, List, Tuple
+
+from email_labeler import config
+
+
+class LiveDataAccessError(RuntimeError):
+    """A test tried to open a file under the live data dir."""
+
+
+violations: List[str] = []
+
+_roots: Tuple[str, ...] = ()
+_installed = False
+
+
+def protected_roots() -> Tuple[str, ...]:
+    """The default data dir (the default log dir is inside it)."""
+    return (os.path.realpath(config.get_default_data_dir()),)
+
+
+def _as_path(target: Any) -> str | None:
+    if isinstance(target, int):  # an already-open file descriptor
+        return None
+    try:
+        path = os.fsdecode(target)
+    except TypeError:
+        return None
+    if not path:
+        return None
+    return os.path.realpath(path)
+
+
+def _is_protected(path: str) -> bool:
+    return any(path == root or path.startswith(root + os.sep) for root in _roots)
+
+
+def _hook(event: str, args: Tuple[Any, ...]) -> None:
+    if event != "open" or not args:
+        return
+    path = _as_path(args[0])
+    if path is not None and _is_protected(path):
+        message = f"test tried to {event} {path}, under the live data dir"
+        violations.append(message)
+        raise LiveDataAccessError(message)
+
+
+def install() -> None:
+    """Add the audit hook once (audit hooks cannot be removed)."""
+    global _roots, _installed
+    if _installed:
+        return
+    _roots = protected_roots()
+    sys.addaudithook(_hook)
+    _installed = True

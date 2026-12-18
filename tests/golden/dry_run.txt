@@ -1,0 +1,14 @@
+# main llm Package left at my door
++main +personal -updates -forums -promotions -social -- id:bad-filename@corpus.test
+# main llm Notes from today
++main +personal -updates -forums -promotions -social -- id:two-files@corpus.test
+# transaction llm Your receipt for order #12345
++transaction +updates -personal -forums -promotions -social -- id:transaction@corpus.test
+# marketing llm 48-hour sale: 30% off everything
++marketing +updates -personal -forums -promotions -social -- id:tab-routed@corpus.test
+# newsletter rule New post: notes on gardening
++newsletter +forums -personal -updates -promotions -social -- id:sender-rule@corpus.test
+# cold-outreach escalated Head of Engineering opportunity at a Series A startup
++cold-outreach -inbox -- id:cold-outreach@corpus.test
+# main llm Dinner Saturday?
++main +personal -updates -forums -promotions -social -- id:personal@corpus.test

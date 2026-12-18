@@ -14,7 +14,7 @@ token.json
 *.sqlite
 *.sqlite3
 email_pipeline*.db
-sender_rules_production_7b.yaml
+sender_rules.yaml
 
 # Log files - may contain PII
 *.log
@@ -115,3 +115,6 @@ docs/DESIGN_DOCUMENT.md
 .dolt/
 .beads-credential-key
 .beads/proxieddb/
+
+# label config cascade: local overrides of config/default.yml
+config/local.yml
