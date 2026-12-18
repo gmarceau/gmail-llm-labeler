@@ -8,7 +8,8 @@ with four subcommands:
 - `validate-config` checks a config file (see "Config errors").
 - `llm-log` reads the LLM logs.
 
-The Taskfile wraps the usual calls: `task run` (the scheduled run),
+The Taskfile wraps the usual calls: `task run` (`label` alone; the
+scheduled run is `bin/gmail-llm-labeler`, see the README),
 `task dry-run`, `task review-senders`, `task validate-config`, `task eval-model`.
 
 Every key of the config file is in

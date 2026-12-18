@@ -26,7 +26,8 @@ tasks:
 
   run:
     desc: >
-      Classify the new mail and write the tags (the scheduled run). Reads the
+      Classify the new mail and write the tags: the label step alone, no gmi
+      sync or push (the scheduled run is bin/gmail-llm-labeler). Reads the
       config/ directory; never names a remote backend.
     cmds:
       - venv/bin/gmail-llm label {{.CLI_ARGS}}

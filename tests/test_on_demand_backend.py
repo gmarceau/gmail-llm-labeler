@@ -202,8 +202,8 @@ def test_label_backend_openrouter_asks_openrouter(
 
 
 def test_the_scheduled_command_line_never_names_openrouter() -> None:
-    """'task run' is what the scheduler runs (the cycle of bead lzv goes
-    through it); it must never pick the paid remote backend."""
+    """'task run' runs label by hand; it must never pick the paid remote
+    backend."""
     tasks = yaml.safe_load((REPO / "Taskfile.yml").read_text())["tasks"]
     run = " ".join(tasks["run"]["cmds"])
     assert "gmail-llm label" in run
