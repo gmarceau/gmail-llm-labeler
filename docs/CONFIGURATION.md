@@ -63,6 +63,7 @@ The file has two top-level blocks: `pipeline` (required) and `paths`
 | `categories` | required | The category names, at least one. The LLM picks one of them, and its name is the tag. |
 | `temperature` | `0.0` | The LLM sampling temperature. |
 | `timeout` | `30` | Seconds to wait for one LLM answer. |
+| `think` | none | ollama's think switch: `false`, `true`, or `low`, `medium`, `high` for models that take a level. Unset, nothing is sent and the model's default holds. Newer models think by default; their thinking counts against the 500-token answer budget. |
 | `max_consecutive_failures` | `5` | Stop the run after this many LLM failures in a row. At least 1. |
 | `max_content_length` | `4000` | Longest message text sent to the LLM, in characters. Longer text is cut. |
 | `sender_rules` | none | Sender address or domain -> category. A match sets the category with no LLM call. An address wins over its domain. |

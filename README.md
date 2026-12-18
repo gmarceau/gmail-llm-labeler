@@ -31,10 +31,10 @@ is done when it carries a category tag.
 - `notmuch` on your PATH.
 - lieer, set up for your Gmail account (see Mail setup).
 - [Ollama](https://ollama.com/), with the model named in the config. The
-  default is `qwen2.5:7b`:
+  default is `granite4.2:8b`:
 
   ```bash
-  ollama pull qwen2.5:7b
+  ollama pull granite4.2:8b
   ```
 
 - Optional: an OpenRouter API key, for `label --backend openrouter` only.

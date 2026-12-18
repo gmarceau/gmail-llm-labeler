@@ -7,7 +7,7 @@ under the same key names):
     paths:     llm_log_file, error_log_file
     extract:   lieer_maildir (required), notmuch_query
     transform: llm_service (ollama only; see ON_DEMAND_ERROR), model (required), categories (required),
-               temperature, gpt_oss_reasoning, max_content_length, timeout,
+               temperature, think, gpt_oss_reasoning, max_content_length, timeout,
                max_consecutive_failures, system_prompt, user_prompt,
                sender_rules, personal_domains, sender_rules_file,
                llm_body_mode, llm_body_head_lines, escalation,
@@ -221,6 +221,10 @@ class LabelTransform(_Strict):
     model: str
     categories: Tuple[str, ...] = Field(min_length=1)
     temperature: float = 0.0
+    # ollama's think switch, sent as is: false/true, or a level for models
+    # that take one. None (unset) sends nothing, so the model's own default
+    # holds; newer models think by default (ollama_backend.OllamaBackend).
+    think: bool | Literal["low", "medium", "high"] | None = None
     gpt_oss_reasoning: Literal["low", "medium", "high"] = "medium"
     max_content_length: int = 4000
     timeout: int = 30

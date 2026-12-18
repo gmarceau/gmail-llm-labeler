@@ -2,7 +2,7 @@
 
 import logging
 import time
-from typing import Sequence
+from typing import Any, Dict, Literal, Sequence
 
 import httpx
 from plumbum import local
@@ -94,13 +94,25 @@ class OllamaBackend:
     name = "ollama"
 
     def __init__(
-        self, model: str, temperature: float, timeout: int, base_url: str | None = None
+        self,
+        model: str,
+        temperature: float,
+        timeout: int,
+        base_url: str | None = None,
+        think: bool | Literal["low", "medium", "high"] | None = None,
     ) -> None:
-        """base_url: transform.ollama_base_url; None means OLLAMA_BASE_URL."""
+        """base_url: transform.ollama_base_url; None means OLLAMA_BASE_URL.
+
+        think: transform.think, sent as ollama's think field. None sends
+        nothing and the model's default holds. A thinking model's reasoning
+        tokens count against num_predict (MAX_TOKENS), so a model that thinks
+        at length can run out before it answers.
+        """
         self.model = model
         self.temperature = temperature
         self.timeout = timeout
         self.base_url = base_url
+        self.think = think
 
     def ensure_running(self) -> None:
         """Start ollama serve if it's not already reachable."""
@@ -141,20 +153,21 @@ class OllamaBackend:
         constrains decoding so category can only be a configured label.
         """
         self.ensure_running()
-        response = httpx.post(
-            url=_server_url(self.base_url) + "/api/chat",
-            json={
-                "model": self.model,
-                "messages": list(messages),
-                "stream": False,
-                "format": category_schema(categories),
-                "options": {
-                    "num_ctx": num_ctx(messages),
-                    "temperature": self.temperature,
-                    "num_predict": MAX_TOKENS,
-                },
+        request: Dict[str, Any] = {
+            "model": self.model,
+            "messages": list(messages),
+            "stream": False,
+            "format": category_schema(categories),
+            "options": {
+                "num_ctx": num_ctx(messages),
+                "temperature": self.temperature,
+                "num_predict": MAX_TOKENS,
             },
-            timeout=self.timeout,
+        }
+        if self.think is not None:
+            request["think"] = self.think
+        response = httpx.post(
+            url=_server_url(self.base_url) + "/api/chat", json=request, timeout=self.timeout
         )
         response.raise_for_status()
         content = response.json()["message"]["content"]

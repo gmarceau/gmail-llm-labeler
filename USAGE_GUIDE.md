@@ -9,7 +9,7 @@ with four subcommands:
 - `llm-log` reads the LLM logs.
 
 The Taskfile wraps the usual calls: `task run` (the scheduled run),
-`task dry-run`, `task review-senders`, `task validate-config`.
+`task dry-run`, `task review-senders`, `task validate-config`, `task eval-model`.
 
 Every key of the config file is in
 [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
@@ -751,8 +751,8 @@ A log file that does not exist yet stops the command with
 Check that the model in the config is downloaded:
 
 ```bash
-ollama list            # qwen2.5:7b should be listed
-ollama pull qwen2.5:7b
+ollama list            # granite4.2:8b should be listed
+ollama pull granite4.2:8b
 ```
 
 Check that the server answers:
@@ -765,3 +765,59 @@ curl http://localhost:11434/api/tags
 open the Ollama app, or run `ollama serve`. A request that times out
 counts as a failed classification; raise `transform.timeout` if a cold model
 load is slower than it.
+
+## Compare models (`model_eval`)
+
+`email_labeler/model_eval.py` scores a model on mail that is already
+categorized. It does what `label --dry-run` does: sender rules first, then
+the LLM, with escalation. Then it compares each answer with the category tag
+the message carries. It writes no tag.
+
+```bash
+venv/bin/python -m email_labeler.model_eval --model granite4.2:8b \
+    --think false --log-dir /tmp/eval/granite --results /tmp/eval/granite.jsonl
+```
+
+`task eval-model -- --model granite4.2:8b --log-dir /tmp/eval/granite` runs
+the same.
+
+- `--log-dir` is required. The LLM logs go there, never to the default log
+  directory.
+- `--model` and `--think` replace `transform.model` and `transform.think` for
+  this run. `--think default` (the default) keeps the config's value.
+- `--corrections FILE` is a YAML mapping, message id -> category, for tags
+  that are wrong. Example: mail tagged before a category existed.
+- `--query` picks other mail. The default is the inbox, minus `CHAOC` and
+  `paton-family`, with a category tag.
+- `--limit N` scores N messages. `-v` logs each message as it goes.
+- `--backend openrouter` scores the remote model. It sends real mail to
+  OpenRouter, so only you start it.
+
+The report, here on the test corpus with a fake LLM:
+
+```text
+model: granite4.2:8b (think: False)
+messages: 6
+model (llm+escalated+failed): 4/5 = 80.0%
+overall: 5/6 = 83.3%
+by source:
+  escalated: 1/1 = 100.0%
+  llm: 3/4 = 75.0%
+  rule: 1/1 = 100.0%
+by truth category (model answers only):
+  cold-outreach: 1/1 = 100.0%
+  main: 1/1 = 100.0%
+  newsletter: 1/2 = 50.0%
+  transaction: 1/1 = 100.0%
+LLM calls: 6  first (cold load) 0.04s  p50 0.01s  p95 0.04s  max 0.04s
+failures: 0
+
+truth -> predicted (source) subject [id]
+newsletter -> marketing (llm) 48-hour sale: 30% off everything [id:tab-routed@corpus.test]
+```
+
+The first number is the headline. It counts only the messages the model
+answered: `llm`, `escalated`, and `failed` (the call timed out or the answer
+did not parse). A sender rule asks no model, so it says nothing about the
+model. The first call includes loading the model, so it is shown apart. Keep it
+under `transform.timeout`.

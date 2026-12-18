@@ -31,6 +31,14 @@ tasks:
     cmds:
       - venv/bin/gmail-llm label {{.CLI_ARGS}}
 
+  eval-model:
+    desc: >
+      Score a model on already-categorized mail against its category tags;
+      writes no tag. Pass flags after --, e.g.
+      task eval-model -- --model granite4.2:8b --log-dir /tmp/eval/granite
+    cmds:
+      - venv/bin/python -m email_labeler.model_eval {{.CLI_ARGS}}
+
   validate-config:
     desc: >
       Check the config (default: config/default.yml + config/local.yml;

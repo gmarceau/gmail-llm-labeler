@@ -88,6 +88,24 @@ def test_openrouter_block_is_read(tmp_path: Path) -> None:
     assert config.transform.openrouter == LabelOpenRouter(model="z-ai/glm-x", key_file="/k/or.key")
 
 
+def test_think_is_unset_by_default(tmp_path: Path) -> None:
+    assert load(tmp_path, minimal()).transform.think is None
+
+
+@pytest.mark.parametrize("think", [False, True, "low", "medium", "high"])
+def test_think_is_read(tmp_path: Path, think: object) -> None:
+    data = minimal()
+    data["pipeline"]["transform"]["think"] = think
+    assert load(tmp_path, data).transform.think == think
+
+
+def test_unknown_think_level_fails(tmp_path: Path) -> None:
+    data = minimal()
+    data["pipeline"]["transform"]["think"] = "max"
+    with pytest.raises(ConfigError, match="think"):
+        load(tmp_path, data)
+
+
 def test_unknown_openrouter_key_fails(tmp_path: Path) -> None:
     data = minimal()
     data["pipeline"]["transform"]["openrouter"] = {"api_key": "sk-nope"}

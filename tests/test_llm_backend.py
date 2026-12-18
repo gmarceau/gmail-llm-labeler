@@ -16,6 +16,7 @@ from email_labeler.llm_backend import LLMBackend
 from email_labeler.llm_service import LLMCategorizationError, LLMService
 from email_labeler.ollama_backend import OllamaBackend
 from email_labeler.openrouter_backend import OPENROUTER_BASE_URL, OpenRouterBackend
+from tests.helpers.fake_llm import FakeLLMServer
 from tests.helpers.stub_backend import StubBackend
 
 CATEGORIES = ["main", "newsletter", "transaction"]
@@ -88,3 +89,29 @@ def _json_chunks(path: Path) -> List[str]:
         chunks.append(json.dumps(obj))
         index = end
     return chunks
+
+
+# --- ollama's think switch (bead gmail-llm-labeler-338) --------------------------
+
+
+def _ask_ollama(fake_llm: FakeLLMServer, **kwargs: object) -> dict[str, object]:
+    fake_llm.script(["main"])
+    backend = OllamaBackend(
+        model="m", temperature=0.0, timeout=5, base_url=fake_llm.ollama_base_url,
+        **kwargs,  # type: ignore[arg-type]
+    )
+    backend.complete([{"role": "user", "content": "hi"}], CATEGORIES)
+    [request] = fake_llm.requests
+    body = request["json"]
+    assert isinstance(body, dict)
+    return body
+
+
+def test_ollama_sends_no_think_by_default(fake_llm: FakeLLMServer) -> None:
+    """Unset, the model's own default holds (what qwen2.5 has always had)."""
+    assert "think" not in _ask_ollama(fake_llm)
+
+
+@pytest.mark.parametrize("think", [False, True, "low", "high"])
+def test_ollama_sends_think_when_set(fake_llm: FakeLLMServer, think: object) -> None:
+    assert _ask_ollama(fake_llm, think=think)["think"] == think

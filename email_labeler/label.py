@@ -140,7 +140,11 @@ def make_llm(
     chosen: LLMBackend
     if backend == "ollama":
         chosen = OllamaBackend(
-            model=t.model, temperature=t.temperature, timeout=t.timeout, base_url=t.ollama_base_url
+            model=t.model,
+            temperature=t.temperature,
+            timeout=t.timeout,
+            base_url=t.ollama_base_url,
+            think=t.think,
         )
     else:
         chosen = openrouter_backend.OpenRouterBackend(

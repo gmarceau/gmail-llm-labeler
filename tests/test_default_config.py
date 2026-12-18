@@ -134,10 +134,13 @@ def test_sender_rules_use_cold_outreach_and_are_valid(tmp_path: Path) -> None:
 
 
 def test_model_and_timeout_reach_the_llm_service(prod_config: LabelConfig, tmp_path: Path) -> None:
-    """The yaml's service, model and timeout (45 for the 7b model: 3-7s warm,
-    ~20s cold, 45s fails hung calls fast) reach the LLM service label builds."""
+    """The yaml's service, model, think and timeout reach the LLM service
+    label builds. granite4.2:8b (bead gmail-llm-labeler-338) thinks unless told
+    not to, and then runs out of answer tokens: think must be false. Timeout
+    60: ~8s warm, ~26s cold, up to ~39s cold under load."""
     assert prod_config.transform.llm_service == "ollama"
     service = make_llm(prod_config)
     assert isinstance(service.backend, OllamaBackend)
-    assert service.model == "qwen2.5:7b"
-    assert service.backend.timeout == 45
+    assert service.model == "granite4.2:8b"
+    assert service.backend.think is False
+    assert service.backend.timeout == 60

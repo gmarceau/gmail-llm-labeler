@@ -14,14 +14,24 @@ pipeline:
     lieer_maildir: me.gmail/mail
   transform:
     llm_service: ollama
-    model: "qwen2.5:7b"
+    # granite4.2:8b (IBM, Apache 2.0, 5.3 GB) replaced qwen2.5:7b on
+    # 2026-12-17 (bead gmail-llm-labeler-338). On the 200 newest categorized
+    # inbox messages it disagreed with 18 of qwen's 76 model answers, and the
+    # user judged granite's choices the better ones. Also tried: qwen3.5:9b
+    # (slower, no better), lfm2.5:8b-a1b (answered transaction for almost
+    # everything). Re-run the comparison with model_eval (USAGE_GUIDE.md).
+    model: "granite4.2:8b"
+    # granite thinks by default, and its thinking uses up the 500-token answer
+    # budget (num_predict): empty answers. false turns thinking off.
+    think: false
     temperature: 0  # deterministic classification
     max_content_length: 6000
-    # Per-request LLM timeout. One warm qwen2.5:7b runner answers in 3-7s
-    # typical / ~10-20s with a cold model load. 45s fails a hung call
-    # fast instead of holding the run 120s per email (the 2026-10-06
-    # incident spent 5x120s on wedged calls; see ollama_backend _CTX_LADDER).
-    timeout: 45
+    # Per-request LLM timeout. granite4.2:8b answers in ~8s warm (p95 ~20s)
+    # and ~26s with a cold model load, up to ~39s when the machine is busy.
+    # 60s fails a hung call instead of holding the run 120s per email (the
+    # 2026-10-06 incident spent 5x120s on wedged calls; see ollama_backend
+    # _CTX_LADDER).
+    timeout: 60
     categories:
       - transaction
       - newsletter
