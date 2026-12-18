@@ -5,7 +5,9 @@ from typing import Iterator, List
 from unittest.mock import patch
 
 import pytest
+from plumbum import local
 
+from email_labeler import cycle
 from tests.helpers import DUMMY_KEY, live_data_guard, network_guard
 from tests.helpers.corpus import (
     NotmuchCorpus,
@@ -13,6 +15,8 @@ from tests.helpers.corpus import (
     notmuch_binary,
     point_notmuch_at,
 )
+from tests.helpers.env import set_local_env
+from tests.helpers.fake_gmi import FakeGmi
 from tests.helpers.fake_llm import FakeLLMServer
 
 # Refuse, for the whole run, any open of a file under the live data dir
@@ -52,6 +56,18 @@ def isolate_llm_logs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     Autouse, no opt-out.
     """
     monkeypatch.setattr("email_labeler.label.get_default_log_dir", lambda: tmp_path / "default-logs")
+
+
+@pytest.fixture(autouse=True)
+def fake_gmi(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeGmi:
+    """'label' runs gmi sync and push, and takes its lock under
+    ~/.local/state. For every test, a stub gmi comes first on plumbum's PATH
+    and the lock's directory is under tmp_path, so no test runs the real gmi
+    or touches the real lock. Autouse, no opt-out."""
+    gmi = FakeGmi(tmp_path / "fake-gmi-bin")
+    set_local_env(monkeypatch, "PATH", f"{gmi.bin_dir}:{local.env['PATH']}")
+    monkeypatch.setattr(cycle, "state_dir", lambda: local.path(str(tmp_path / "state")))
+    return gmi
 
 
 # ---------------------------------------------------------------------------

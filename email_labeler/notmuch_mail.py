@@ -54,6 +54,13 @@ def check_lieer_maildir(value: str) -> str:
     return str(relative)
 
 
+def notmuch_root() -> LocalPath:
+    """notmuch's database.path, the mail root. Raises NotmuchError."""
+    # notmuch reads a relative database.path from $HOME; joined after "~", an
+    # absolute one replaces it.
+    return local.path("~", _notmuch("config", "get", "database.path").strip())
+
+
 def search(query: str, limit: int | None, lieer_maildir: str) -> List[Record]:
     """Messages matching query inside lieer's Maildir, newest first.
 
@@ -74,10 +81,7 @@ def search(query: str, limit: int | None, lieer_maildir: str) -> List[Record]:
     if limit is not None and limit < 1:
         raise ValueError(f"limit must be a positive number or None; got {limit}")
 
-    # notmuch reads a relative database.path from $HOME; joined after "~", an
-    # absolute one replaces it.
-    root = local.path("~", _notmuch("config", "get", "database.path").strip())
-    lieer_dir = root / lieer_maildir
+    lieer_dir = notmuch_root() / lieer_maildir
     scope = f'path:"{lieer_maildir}/**"'
     # notmuch reads "*" as "all mail" only when it is the whole query.
     scoped = scope if query.strip() == "*" else f"{scope} and ({query})"

@@ -10,8 +10,9 @@ from typing import Any, Dict, Iterator, List
 
 import pytest
 import yaml
+from plumbum import local
 
-from email_labeler import cli
+from email_labeler import cli, cycle
 from email_labeler import label as label_module
 from email_labeler import review_senders as review_senders_module
 from email_labeler.errors import CLIError
@@ -114,7 +115,10 @@ def recorded(monkeypatch: pytest.MonkeyPatch) -> Recorded:
     """Stub the config load and the work of label and review-senders: these
     tests check the switches only (the end-to-end tests run the real thing)."""
     rec = Recorded()
-    loaded = SimpleNamespace(pipeline=object(), paths=object())
+    loaded = SimpleNamespace(
+        pipeline=SimpleNamespace(extract=SimpleNamespace(lieer_maildir="me.gmail/mail")),
+        paths=object(),
+    )
 
     def load(path: str | None = None) -> Any:
         rec.config = path
@@ -130,6 +134,7 @@ def recorded(monkeypatch: pytest.MonkeyPatch) -> Recorded:
     monkeypatch.setattr(cli, "load_label_file", load)
     monkeypatch.setattr(cli, "setup_logging", lambda verbosity: rec.calls.append({"v": verbosity}))
     monkeypatch.setattr(label_module, "run", label_run)
+    monkeypatch.setattr(cycle, "gmi_repo", lambda lieer_maildir: local.path("/no/such/repo"))
     monkeypatch.setattr(review_senders_module, "run", review_run)
     return rec
 

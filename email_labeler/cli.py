@@ -1,6 +1,7 @@
 """gmail-llm: the command line.
 
-    gmail-llm label [--dry-run]   classify mail from notmuch and write the tags
+    gmail-llm label [--dry-run]   gmi sync, classify mail from notmuch, write the
+                                  tags, gmi push (--dry-run: classify and print only)
     gmail-llm review-senders      senders no sender rule covers yet, as YAML
     gmail-llm validate-config     check a config file for 'label'
     gmail-llm llm-log             read the LLM interaction and error logs
@@ -16,8 +17,8 @@ from typing import List
 import misty_config
 from plumbum import cli
 
+from . import cycle, llm_log
 from . import label as label_module
-from . import llm_log
 from . import review_senders as review_senders_module
 from .errors import CLIError
 from .label_config import default_config_dir, load_label_file
@@ -59,22 +60,28 @@ class GmailLLM(cli.Application):
 
 @GmailLLM.subcommand("label")
 class Label(cli.Application):
-    """Classify mail from notmuch and write the tags (notmuch tag --batch).
+    """The cycle: gmi sync, classify mail from notmuch, write the tags (notmuch
+    tag --batch), gmi push. With --dry-run: classify and print only, no gmi.
+
+    A run without --dry-run first takes the cycle lock (cycle.py); when another
+    run holds it, it exits 0 at once and does nothing. When some messages could
+    not be classified it still pushes the tags it wrote, then exits 1.
 
     Exits 0 when every message got its tags, 1 when the run finished but some
     messages could not be classified (left untagged for the next run). A run
     that cannot do its job (bad config, notmuch failing, too many failures in a
-    row) raises a CLIError, which main() reports with exit 2.
+    row, gmi failing) raises a CLIError, which main() reports with exit 2; a
+    failed step stops the run, so no push follows it.
     """
 
-    DESCRIPTION = "Classify mail from notmuch and write the tags (notmuch tag --batch)"
+    DESCRIPTION = "gmi sync, classify mail from notmuch, write the tags, gmi push"
 
     config = cli.SwitchAttr(
         ["-c", "--config"], str, default=None,
         help="Configuration YAML file, read alone "
         "(default: config/default.yml + config/local.yml)",
     )
-    dry_run = cli.Flag("--dry-run", help="Print the tag lines; write no tag")
+    dry_run = cli.Flag("--dry-run", help="Print the tag lines; write no tag; run no gmi")
     limit = cli.SwitchAttr("--limit", int, default=None,
                            help="Classify at most this many messages")
     backend = cli.SwitchAttr(
@@ -90,10 +97,25 @@ class Label(cli.Application):
         assert isinstance(backend, str)  # cli.Set is typed str | list[str]; it gives one str
         setup_logging(self.verbose)
         loaded = load_label_file(self.config)
-        failures = label_module.run(
-            loaded.pipeline, self.limit, sys.stdout, dry_run=self.dry_run, paths=loaded.paths,
-            backend=backend,
-        )
+        if self.dry_run:
+            failures = label_module.run(
+                loaded.pipeline, self.limit, sys.stdout, dry_run=True, paths=loaded.paths,
+                backend=backend,
+            )
+        else:
+            with cycle.cycle_lock() as taken:
+                if not taken:
+                    print(f"label: another run holds {cycle.lock_path()}; nothing to do",
+                          file=sys.stderr)
+                    return 0
+                repo = cycle.gmi_repo(loaded.pipeline.extract.lieer_maildir)
+                cycle.gmi("sync", repo)
+                failures = label_module.run(
+                    loaded.pipeline, self.limit, sys.stdout, dry_run=False, paths=loaded.paths,
+                    backend=backend,
+                )
+                sys.stdout.flush()  # gmi writes to the same terminal, unbuffered
+                cycle.gmi("push", repo)
         if failures:
             _log.error(f"label: {failures} message(s) could not be classified")
             return 1

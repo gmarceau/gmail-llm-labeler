@@ -3,13 +3,14 @@
 One command, `gmail-llm` (installed in `venv/bin` by `pip install -e .`),
 with four subcommands:
 
-- `label` classifies mail and writes the result as notmuch tags.
+- `label` syncs with Gmail (`gmi`), classifies mail, writes the result as
+  notmuch tags and pushes them to Gmail.
 - `review-senders` lists the senders that no sender rule covers yet.
 - `validate-config` checks a config file (see "Config errors").
 - `llm-log` reads the LLM logs.
 
-The Taskfile wraps the usual calls: `task run` (`label` alone; the
-scheduled run is `bin/gmail-llm-labeler`, see the README),
+The Taskfile wraps the usual calls: `task run` (one `label` cycle; the
+scheduler runs `bin/gmail-llm-labeler`, see the README),
 `task dry-run`, `task review-senders`, `task validate-config`, `task eval-model`.
 
 Every key of the config file is in
@@ -17,12 +18,20 @@ Every key of the config file is in
 
 ## `label`
 
-`label` classifies your mail and writes the result as notmuch tags. It finds
-the mail to classify with notmuch, picks a category for each message, and
-changes the message's tags with `notmuch tag --batch`. It does not talk to
-Gmail: lieer (`gmi`) syncs the tags to Gmail labels.
+`label` runs one whole cycle:
 
-With `--dry-run` it prints the same tag changes and writes nothing.
+1. It takes the cycle lock (see "One run at a time").
+2. `gmi sync`: lieer pushes your own tag edits to Gmail, then pulls the new
+   mail.
+3. It finds the mail to classify with notmuch, picks a category for each
+   message, and changes the message's tags with `notmuch tag --batch`.
+4. `gmi push`: lieer turns the new tags into Gmail labels.
+
+lieer's repo is the parent of `extract.lieer_maildir`, under notmuch's
+`database.path`. `gmi` must be on your PATH.
+
+With `--dry-run` it only does step 3, and prints the tag changes instead of
+writing them. It takes no lock and runs no `gmi`.
 
 ### Run it
 
@@ -43,7 +52,8 @@ on your own mail, set `extract.lieer_maildir` in it. Without `--config`,
 it.
 
 The outputs in this guide come from the test database with the test LLM
-(both are described below), with lieer's Maildir at `me.gmail/mail`. There,
+(both are described below) and a stub `gmi` that does nothing, with lieer's
+Maildir at `me.gmail/mail`. There,
 both commands print:
 
 ```
@@ -237,13 +247,32 @@ The exit code is what a calling script should check:
 - **0**: every selected message was tagged.
 - **1**: the run finished, but at least one message could not be
   classified. It has no category tag and the next run tries it again.
-- **2**: the run could not do its job: a config error, notmuch missing or
-  failing, or the run stopped after too many failures in a row. The cause is
-  printed on standard error as `label: error: ...`.
+- **2**: the run could not do its job: a config error, `gmi sync` or
+  `gmi push` failing, notmuch missing or failing, or the run stopped after
+  too many failures in a row. The cause is printed on standard error as
+  `label: error: ...`.
 
-A cycle script that runs `label` and then `gmi push` can still push after
-code 1 or 2, since the tags that were written are good. It should warn on 1
-and alert on 2.
+On code 1, `label` has already pushed the tags it wrote. On code 2 it pushes
+nothing: the next run's `gmi sync` pushes the tags that were written before
+the stop. A scheduler should warn on 1 and alert on 2.
+
+### One run at a time
+
+A run that a timer starts can overlap with one you start by hand. Both would
+run `gmi` on the same repo. So `label` (without `--dry-run`) first takes a
+lock: the directory `~/.local/state/gmail-llm-labeler/cycle.lock`, holding
+the run's process id. The path does not depend on `TMPDIR`, which differs
+between a terminal and a Shortcuts automation.
+
+When another run holds the lock, `label` prints on standard error
+
+```
+label: another run holds /Users/you/.local/state/gmail-llm-labeler/cycle.lock; nothing to do
+```
+
+and exits with code 0 at once. When the process named in the lock is gone
+(it was killed, or the Mac restarted), the next run takes the lock over. The
+lock is removed when the run ends, whatever its exit code.
 
 ### Config errors
 
@@ -440,13 +469,15 @@ So does a run with `--backend openrouter`: the logs stay on your machine, and
 each entry holds the message text that was sent. `llm-log` reads them back
 (see "`llm-log`" below).
 
-`label` changes no message file and no Gmail label.
+`label` changes no message file. Gmail labels change only through
+`gmi push`, from the tags.
 
 ### Options
 
 - `--config FILE` (or `-c`): the config file. Without it, `label` reads
   `config/default.yml` and `config/local.yml`.
-- `--dry-run`: print the tag lines and write no tag.
+- `--dry-run`: print the tag lines, write no tag, run no `gmi`, take no
+  lock.
 - `--backend ollama` or `--backend openrouter`: the LLM to ask. The default
   is `ollama`. See "The two LLM backends".
 - `--limit N`: classify at most N messages, the newest N.
@@ -492,6 +523,16 @@ with code 2.
 - **`invalid configuration in ...`** or **`... does not exist`**, exit
   code 2: the config file is wrong or missing. See "Config errors" above.
 - **`notmuch not found on PATH`**, exit code 2.
+- **`gmi not found on PATH`**, exit code 2: install lieer, or put the
+  directory that holds `gmi` on PATH. Nothing was classified.
+- **`gmi sync failed (exit N)`**, exit code 2: lieer's own message is just
+  above it. Nothing was classified. Run `gmi sync -C <lieer repo>` yourself
+  to see the problem.
+- **`gmi push failed (exit N)`**, exit code 2: the tags are written in
+  notmuch, and the next run's `gmi sync` pushes them.
+- **`another run holds ...cycle.lock; nothing to do`**, exit code 0: see
+  "One run at a time". If no run is going, check the process id in
+  `cycle.lock/pid`.
 - **`cannot classify ...`**: the LLM failed on that message. The message is
   skipped, the others are still tagged, and the exit code is 1.
 - **`stopped after 5 consecutive failures`**, exit code 2: see "When the LLM

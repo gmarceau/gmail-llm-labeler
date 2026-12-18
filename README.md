@@ -5,12 +5,12 @@ from a local copy, through [notmuch](https://notmuchmail.org/), and writes
 each category back as a notmuch tag. [lieer](https://github.com/gauteh/lieer)
 (`gmi`) syncs the mail down from Gmail and the tags back up as Gmail labels.
 
-`gmail-llm` itself never talks to Gmail, and it keeps no database: a message
-is done when it carries a category tag.
+`gmail-llm` never calls Gmail itself: it runs `gmi` for that. It keeps no
+database: a message is done when it carries a category tag.
 
 ## How it works
 
-1. `gmi pull` brings new mail into lieer's Maildir, and notmuch indexes it.
+1. `gmi sync` brings new mail into lieer's Maildir, and notmuch indexes it.
 2. `gmail-llm label` asks notmuch for the inbox mail that has no category tag
    yet.
 3. For each message it picks one category:
@@ -23,7 +23,7 @@ is done when it carries a category tag.
    inbox tab, and `-inbox` for a category you chose to archive.
 5. `gmi push` turns the tags into Gmail labels.
 
-`bin/gmail-llm-labeler` runs steps 1 to 5 in one go (see Scheduled runs).
+`gmail-llm label` runs steps 1 to 5 in one go (see Scheduled runs).
 
 ## What you need
 
@@ -177,27 +177,31 @@ the key and nothing else, by default `~/.config/eca/openrouter.key`.
 
 ### What it writes
 
-- Tags in notmuch. No message file and no Gmail label is changed.
+- Tags in notmuch, which `gmi push` turns into Gmail labels. No message file
+  is changed.
+- The lock `~/.local/state/gmail-llm-labeler/cycle.lock`, while a run goes.
 - Two log files, under `~/.local/share/gmail-llm-labeler/logs/` unless the
   config says otherwise. They hold message text, so keep them private.
 
 ## Scheduled runs
 
-`bin/gmail-llm-labeler` is the one command to schedule. It runs, in order:
+`bin/gmail-llm-labeler` is the one command to schedule. It runs
+`gmail-llm label`, with the local ollama only, which does, in order:
 
 1. `gmi sync`: push your own tag edits, then pull the new mail;
-2. `gmail-llm label`, with the local ollama only;
+2. classify the new mail and write the tags;
 3. `gmi push`: the new tags go to Gmail as labels.
 
-It stops at the first step that fails and prints `FAILED: <step>` on stderr.
-When `label` exits 1 (some messages got no category) it still pushes the
-tags it wrote, then exits 1. When a run is already going, a second one exits
-0 at once and does nothing.
+It stops at the first step that fails, prints `label: error: ...` on stderr
+and exits 2. When some messages got no category it still pushes the tags it
+wrote, then exits 1. When a run is already going, a second one exits 0 at
+once and does nothing: the lock is
+`~/.local/state/gmail-llm-labeler/cycle.lock` (see USAGE_GUIDE.md, "One run
+at a time").
 
 It finds lieer's repo from the config: the parent of `lieer_maildir`, under
-notmuch's `database.path`. It needs `yq`, and finds `gmi` in
-`~/.local/bin` and `notmuch` in `/opt/homebrew/bin` even when the scheduler
-gives it a short PATH.
+notmuch's `database.path`. The script only adds `~/.local/bin` (for `gmi`)
+and `/opt/homebrew/bin` (for `notmuch`) to the short PATH a scheduler gives.
 
 On this Mac a Shortcuts personal automation runs it on a timer, with a Run
 Shell Script action that calls the script by its full path. To stop the
@@ -239,7 +243,7 @@ gmail-llm-labeler/
 │   ├── llm_backend.py         # what a backend must do
 │   ├── ollama_backend.py      # local ollama
 │   └── openrouter_backend.py  # OpenRouter, on demand only
-├── bin/gmail-llm-labeler      # the scheduled cycle: gmi sync, label, gmi push
+├── bin/gmail-llm-labeler      # what the scheduler runs: gmail-llm label, with PATH set
 ├── config/default.yml         # the default config
 ├── examples/label.yaml        # a small commented config
 ├── docs/CONFIGURATION.md      # every config key

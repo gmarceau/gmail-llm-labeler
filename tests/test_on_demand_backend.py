@@ -17,9 +17,10 @@ from typing import Any, Dict, List, Tuple
 import pytest
 import yaml
 from misty_config import ConfigError
+from plumbum import local
 
 import email_labeler.openrouter_backend as openrouter_backend_module
-from email_labeler import cli
+from email_labeler import cli, cycle
 from email_labeler import label as label_module
 from email_labeler.label import make_llm
 from email_labeler.label_config import LabelConfig
@@ -99,8 +100,12 @@ def test_the_openrouter_settings_block_still_loads(tmp_path: Path) -> None:
 def backends(monkeypatch: pytest.MonkeyPatch) -> List[str]:
     """The backend each 'label' run asks for (config load and run stubbed)."""
     seen: List[str] = []
-    loaded = SimpleNamespace(pipeline=object(), paths=object())
+    loaded = SimpleNamespace(
+        pipeline=SimpleNamespace(extract=SimpleNamespace(lieer_maildir="me.gmail/mail")),
+        paths=object(),
+    )
     monkeypatch.setattr(cli, "load_label_file", lambda path=None: loaded)
+    monkeypatch.setattr(cycle, "gmi_repo", lambda lieer_maildir: local.path("/no/such/repo"))
 
     def run(*args: Any, backend: str, **kwargs: Any) -> int:
         seen.append(backend)

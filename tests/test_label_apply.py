@@ -17,6 +17,7 @@ from email_labeler.notmuch_mail import NotmuchError, apply
 from email_labeler.tag_lines import TAB_TAGS
 from tests.helpers.corpus import CORPUS, NotmuchCorpus
 from tests.helpers.env import set_local_env
+from tests.helpers.fake_gmi import FakeGmi
 from tests.helpers.fake_llm import FakeLLMServer
 from tests.helpers.golden import GOLDEN_FILE
 from tests.test_label_dry_run import GOLDEN_DRY_RUN, run_cli, run_cli_err
@@ -97,13 +98,16 @@ def test_label_stops_when_notmuch_tag_fails_and_marks_nothing_done(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    fake_gmi: FakeGmi,
 ) -> None:
     before = notmuch_db.run("dump")
-    set_local_env(monkeypatch, "PATH", str(_fake_notmuch(tmp_path, notmuch_db.binary, fail_on="tag")))
+    fake_notmuch = _fake_notmuch(tmp_path, notmuch_db.binary, fail_on="tag")
+    set_local_env(monkeypatch, "PATH", f"{fake_notmuch}:{fake_gmi.bin_dir}")
 
     code, _, err = run_cli_err(monkeypatch, capsys, "label", "--config", str(config_file))
     assert code == 2
     assert "database is locked" in err
+    assert fake_gmi.commands() == ["sync"]  # a failed run pushes nothing
     assert notmuch_db.run("dump") == before
     assert ollama.request_count == 1  # stopped at the first message, no more LLM calls
 

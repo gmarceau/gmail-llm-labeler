@@ -1,33 +1,6 @@
 #!/bin/zsh
-# The scheduled cycle: gmi sync (push local tag edits, then pull new mail),
-# gmail-llm label (local ollama only), gmi push (the new tags to Gmail).
-# Stops at the first failed step and names it on stderr. If 'label' exits 1
-# (some messages unclassified, the rest tagged) it still pushes, then exits 1.
-# A second run while one is going exits 0 at once.
-set -eu
-
+# The scheduled cycle. 'gmail-llm label' does all of it (lock, gmi sync,
+# classify, gmi push); this only gives it the PATH the scheduler leaves out.
 root=${0:A:h:h}
-path+=("$HOME/.local/bin" /opt/homebrew/bin)  # the scheduler's PATH is minimal
-
-lock=${TMPDIR:-/tmp}/gmail-llm-labeler.lock
-mkdir "$lock" 2>/dev/null || exit 0
-trap 'rmdir "$lock"' EXIT
-
-# lieer's repo is the parent of its Maildir, which the config names relative
-# to notmuch's database.path (itself relative to $HOME when not absolute).
-maildir=$(yq eval-all '. as $f ireduce ({}; . * $f) | .pipeline.extract.lieer_maildir' \
-  "$root/config/default.yml" "$root/config/local.yml")
-gmi_repo=$(cd ~ && cd "$(notmuch config get database.path)" && pwd)/${maildir:h}
-
-step() {  # run a command; its name is the program and its first argument
-  local name="${1:t} $2"
-  print "== $name =="
-  "$@" || { local code=$?; print -u2 "FAILED: $name (exit $code)"; return $code; }
-}
-
-step gmi sync -C "$gmi_repo"
-label_code=0
-step "$root/venv/bin/gmail-llm" label || label_code=$?
-(( label_code <= 1 )) || exit $label_code
-step gmi push -C "$gmi_repo"
-exit $label_code
+path+=("$HOME/.local/bin" /opt/homebrew/bin)  # gmi, notmuch
+exec "$root/venv/bin/gmail-llm" label "$@"
