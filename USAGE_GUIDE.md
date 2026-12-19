@@ -590,7 +590,7 @@ These tests build the test database and check the command:
 venv/bin/python -m pytest tests/test_review_senders.py
 ```
 
-Today: 40 passed.
+Today: 49 passed.
 
 ### Which mail it lists
 
@@ -663,6 +663,9 @@ or a rule, indented by two spaces so that it pastes straight under
    line starts with `#`, so it does nothing if you paste it. These are the
    senders with no suggestion, or with under 80% agreement. Delete the `#`
    and fill in or change the category to use one.
+4. **The rules whose recent mail disagrees**, after the line
+   `# ---- rules whose recent mail disagrees ... ----`. Shown only when there
+   are some. See below.
 
 Each sender line reads:
 
@@ -698,6 +701,56 @@ messages not tagged yet, reads:
 
 The subjects are printed on the terminal only. The command logs nothing and
 writes no file, so your subjects and headers stay out of the log files.
+
+### Rules whose recent mail disagrees
+
+The last section checks the rules you already have. A rule is listed when
+under 80% of its mail in the window, among the mail with a category tag,
+has the rule's category. The mail of a sender goes to the rule `label` uses
+for it: the address rule if there is one, else the domain rule. Mail with
+no category tag does not count. A rule with no tagged mail in the window is
+not listed.
+
+This is a report only. The command never changes a rule. Each line starts
+with `#`, so it does nothing if you paste it.
+
+Each line reads:
+
+```
+# <key>: <category>  # recent: <other> <n>/<tagged>, ...
+```
+
+`<key>: <category>` is the rule as it is. After `recent:` come the other
+categories its mail has, largest first, each with how many of the
+`<tagged>` messages carry it.
+
+With the rule `weekly-digest.example: marketing` added to a copy of
+`examples/label.yaml`, the test database gives:
+
+```bash
+venv/bin/gmail-llm review-senders --config label-copy.yaml --since 2026-11-01
+```
+
+```yaml
+# 6 senders, 6 messages without a rule. Rules cover 2 of 8 messages (25%).
+# ---- unsure: no category tag, or under 80% agreement ----
+#  carol.neighbor@gmail.com:  # no category tag · "Package left at my door"
+#  bob.colleague@gmail.com:  # no category tag · "Notes from today"
+#  store-receipts.example:  # no category tag · "Your receipt for order #12345"
+#  shop-deals.example:  # no category tag · "48-hour sale: 30% off everything"
+#  talentbridge-partners.example:  # no category tag · "Head of Engineering opportunity at a Series A star…"
+#  alice.friend@gmail.com:  # no category tag · "Dinner Saturday?"
+# ---- rules whose recent mail disagrees (report only: no rule is changed) ----
+# weekly-digest.example: marketing  # recent: newsletter 1/1
+```
+
+Mail keeps the tag it had before a rule was added, and a tag you change by
+hand in Gmail comes back to notmuch. So a line here means one of two things:
+the rule is new and older mail disagrees, or you keep moving this sender's
+mail to another category. In the second case, change the rule.
+
+`--min-count` does not hide these lines. `--verbose` prints them too, after
+the YAML list.
 
 ### `--verbose`
 
@@ -805,7 +858,8 @@ Each entry has:
   - `has_unsubscribe`: true when the message has a `List-Unsubscribe` header
     or the word "unsubscribe" in its body.
 
-With no sender to list, `--verbose` prints `[]`.
+With no sender to list, `--verbose` prints `[]`. The rules whose recent
+mail disagrees come after the list, as comments.
 
 ### Every two weeks
 
@@ -849,6 +903,9 @@ The workflow:
    `shop-deals.example: marketing` added to a copy of `examples/label.yaml`,
    the list on the test database has six senders, `shop-deals.example` is
    not one of them, and the rules cover 2 of 8 messages (25%).
+
+5. Read the rules whose recent mail disagrees, if any. Fix the rule by
+   hand when the mail is right and the rule is wrong.
 
 A rule changes only the mail that `label` classifies after you add it. Mail
 that already has a category tag keeps it.

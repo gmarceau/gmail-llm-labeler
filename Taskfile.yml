@@ -51,7 +51,8 @@ tasks:
     desc: >
       List senders not yet covered by sender_rules, as rule lines to paste under
       sender_rules: (key: category, from the category tags label already gave the
-      sender's mail), grouped by category; the unsure ones commented out. Reads notmuch
+      sender's mail), grouped by category; the unsure ones commented out; then the
+      rules whose recent mail disagrees (report only). Reads notmuch
       (lieer's Maildir, the last 4 weeks) with the config in config/. Run every two
       weeks. Pass flags after --, e.g.
       task review-senders -- --since 60d --min-count 3 --config examples/label.yaml

@@ -11,6 +11,10 @@ under SURE_SHARE agreement) commented out. --verbose prints the full list
 instead: every message's subject, classification headers and
 has_unsubscribe. --min-count hides the senders with fewer messages.
 
+Both end with the rules whose recent mail disagrees (conflicts): the
+sender_rules whose own category is on under SURE_SHARE of their tagged mail
+in the window, commented out. A report only: no rule is ever changed.
+
 Which mail: lieer's Maildir only (notmuch_mail.search), received in the
 --since window, and either selected by extract.notmuch_query or already
 carrying a category tag. That is the mail 'label' sees; sent mail and mail
@@ -27,6 +31,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Sequence, TextIO
 import pydash
 import yaml
 
+from .classify import sender_rule
 from .errors import CLIError
 from .headers import extract_address, extract_domain
 from .label_config import LabelConfig
@@ -259,6 +264,63 @@ def render_compact(
     return "\n".join(lines) + "\n"
 
 
+def conflicts(
+    records: Iterable[Record],
+    sender_rules: Mapping[str, str],
+    categories: Sequence[str],
+) -> List[Entry]:
+    """The sender_rules whose mail in the window mostly carries other category tags.
+
+    Each record goes to the rule that covers its sender (classify.sender_rule:
+    the address before the domain). A rule is listed when its own category is
+    on under SURE_SHARE of its category-tagged mail; a rule with no tagged
+    mail is not. Each entry: {"rule", "category", "count", "tagged", "split"}
+    (split as in suggest), largest count first.
+    """
+    order = {c: i for i, c in enumerate(categories)}
+    by_rule: Dict[str, List[set[str]]] = {}
+    for rec in records:
+        match = sender_rule(rec["from"], sender_rules)
+        if match:
+            by_rule.setdefault(match[0], []).append(set(rec["tags"]) & order.keys())
+    found = []
+    for rule, tag_sets in by_rule.items():
+        tagged = [t for t in tag_sets if t]
+        category = sender_rules[rule]
+        own = sum(1 for t in tagged if category in t)
+        if tagged and own < SURE_SHARE * len(tagged):
+            found.append({
+                "rule": rule,
+                "category": category,
+                "count": len(tag_sets),
+                "tagged": len(tagged),
+                "split": suggest(tagged, categories)["split"],
+            })
+    return sorted(found, key=lambda e: -e["count"])
+
+
+def conflict_line(entry: Entry) -> str:
+    """One conflict as '# key: category  # recent: other n/tagged, ...'.
+
+    The other categories of the split, largest first; the rule's own share
+    is what is left of tagged.
+    """
+    others = [
+        f"{c} {n}/{entry['tagged']}" for c, n in entry["split"].items() if c != entry["category"]
+    ]
+    return f"# {yaml_key(entry['rule'])}: {entry['category']}  # recent: {', '.join(others)}"
+
+
+def render_conflicts(entries: Sequence[Entry]) -> str:
+    """The commented-out conflicts section, or "" when there are none. Report
+    only: nothing here changes a rule."""
+    if not entries:
+        return ""
+    lines = ["# ---- rules whose recent mail disagrees (report only: no rule is changed) ----"]
+    lines += [conflict_line(e) for e in entries]
+    return "\n".join(lines) + "\n"
+
+
 def run(
     config: LabelConfig,
     since: str,
@@ -287,4 +349,5 @@ def run(
             total=len(records),
             hidden=len(every) - len(shown),
         ))
+    out.write(render_conflicts(conflicts(records, t.sender_rules, t.categories)))
     out.flush()

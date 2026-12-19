@@ -128,7 +128,8 @@ class ReviewSenders(cli.Application):
 
     Default: a summary line, then 'key: category  # agreement · subjects'
     lines grouped by suggested category, then the unsure senders commented
-    out. --verbose: the full YAML list. Reads notmuch (review_senders.py). A
+    out, then the rules whose recent mail disagrees (report only).
+    --verbose: the full YAML list. Reads notmuch (review_senders.py). A
     bad --since or --min-count, a bad config or notmuch failing exits 2.
     """
 

@@ -628,6 +628,125 @@ class TestCompact:
         assert "Secret subject 42" not in "\n".join(r.getMessage() for r in caplog.records)
 
 
+CONFLICTS = "# ---- rules whose recent mail disagrees (report only: no rule is changed) ----\n"
+
+
+class TestConflicts:
+    def test_a_rule_whose_mail_has_another_category_is_reported(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        config = review_db(
+            [mail(f"Sale {i}", "deals@acme.example", days_ago=1 + i, tags=["marketing"])
+             for i in range(4)]
+            + [mail("Order", "orders@acme.example", tags=["transaction"])],
+            sender_rules={"acme.example": "transaction"},
+        )
+        out = compact(monkeypatch, capsys, config)
+        assert out.endswith(CONFLICTS + "# acme.example: transaction  # recent: marketing 4/5\n")
+        assert pasted(out) == {}
+
+    def test_at_the_threshold_is_quiet_below_is_reported(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        """4/5 on the rule's category is 80%: quiet. 3/4 is 75%: reported."""
+        config = review_db(
+            receipts(4) + [mail("Sale", "deals@shop.example", tags=["marketing"])]
+            + [mail(f"News {i}", "x@mixed.example", days_ago=2 + i, tags=["newsletter"])
+               for i in range(3)]
+            + [mail("Promo", "x@mixed.example", tags=["marketing"])],
+            sender_rules={"shop.example": "transaction", "mixed.example": "newsletter"},
+        )
+        out = compact(monkeypatch, capsys, config)
+        assert out.endswith(CONFLICTS + "# mixed.example: newsletter  # recent: marketing 1/4\n")
+
+    def test_others_largest_first(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        config = review_db(
+            [mail("News", "x@acme.example", tags=["newsletter"])]
+            + [mail(f"Sale {i}", "x@acme.example", days_ago=2 + i, tags=["marketing"])
+               for i in range(2)],
+            sender_rules={"acme.example": "transaction"},
+        )
+        out = compact(monkeypatch, capsys, config)
+        assert out.endswith(
+            "# acme.example: transaction  # recent: marketing 2/3, newsletter 1/3\n"
+        )
+
+    def test_largest_rule_first(self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap) -> None:
+        config = review_db(
+            [mail("Sale", "x@small.example", tags=["marketing"])]
+            + [mail(f"Sale {i}", "x@big.example", days_ago=2 + i, tags=["marketing"])
+               for i in range(2)],
+            sender_rules={"small.example": "transaction", "big.example": "transaction"},
+        )
+        out = compact(monkeypatch, capsys, config)
+        assert out.endswith(
+            CONFLICTS
+            + "# big.example: transaction  # recent: marketing 2/2\n"
+            + "# small.example: transaction  # recent: marketing 1/1\n"
+        )
+
+    def test_the_address_rule_wins_over_the_domain_rule(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        config = review_db(
+            [mail(f"Sale {i}", "deals@acme.example", days_ago=1 + i, tags=["marketing"])
+             for i in range(3)]
+            + [mail("Order", "orders@acme.example", tags=["transaction"])],
+            sender_rules={"acme.example": "transaction", "deals@acme.example": "marketing"},
+        )
+        assert CONFLICTS not in compact(monkeypatch, capsys, config)
+
+    def test_an_address_rule_is_reported_by_its_address(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        config = review_db(
+            [mail("Hi", "pal@gmail.com", tags=["main"])],
+            sender_rules={"pal@gmail.com": "cold-outreach"},
+            personal_domains=["gmail.com"],
+        )
+        out = compact(monkeypatch, capsys, config)
+        assert out.endswith(CONFLICTS + "# pal@gmail.com: cold-outreach  # recent: main 1/1\n")
+
+    def test_untagged_and_old_mail_do_not_count(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        config = review_db(
+            [mail("Not labeled yet", "x@acme.example"),
+             mail("Old sale", "x@acme.example", days_ago=40, tags=["marketing"]),
+             mail("Not labeled either", "x@quiet.example")],
+            sender_rules={"acme.example": "transaction", "quiet.example": "marketing"},
+        )
+        assert CONFLICTS not in compact(monkeypatch, capsys, config)
+
+    def test_verbose_still_parses_and_reports(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        config = review_db(
+            [mail("Sale", "x@acme.example", tags=["marketing"]),
+             mail("Hi", "pal@fresh.example")],
+            sender_rules={"acme.example": "transaction"},
+        )
+        code, out, err = run_cli(
+            monkeypatch, capsys, "review-senders", "--config", str(config), "--verbose"
+        )
+        assert code == 0, err
+        assert out.endswith(CONFLICTS + "# acme.example: transaction  # recent: marketing 1/1\n")
+        assert [e["rule"] for e in yaml.safe_load(out)] == ["fresh.example"]
+
+    def test_the_config_is_not_changed(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        config = review_db(
+            [mail("Sale", "x@acme.example", tags=["marketing"])],
+            sender_rules={"acme.example": "transaction"},
+        )
+        before = config.read_text()
+        assert CONFLICTS in compact(monkeypatch, capsys, config)
+        assert config.read_text() == before
+
+
 def test_review_senders_golden_compact(
     notmuch_db: NotmuchCorpus,
     config_file: Path,

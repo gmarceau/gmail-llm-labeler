@@ -140,7 +140,8 @@ venv/bin/gmail-llm llm-log days        # LLM calls per day, from the logs
 
 Run `review-senders` every two weeks or so. It lists the senders of the last
 4 weeks that no sender rule covers, each with a category suggested from the
-tags `label` already gave its mail. Copy the lines you agree with into
+tags `label` already gave its mail, and the rules whose recent mail
+often gets another category. Copy the lines you agree with into
 `sender_rules` in `sender_rules.yaml`, by domain or by address:
 
 ```yaml
