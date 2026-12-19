@@ -569,24 +569,36 @@ On the test database this prints:
 ```yaml
 - rule: carol.neighbor@gmail.com
   count: 1
+  suggested: null
+  agreement: null
+  split: {}
   samples:
   - subject: Package left at my door
     headers: {}
     has_unsubscribe: false
 - rule: bob.colleague@gmail.com
   count: 1
+  suggested: null
+  agreement: null
+  split: {}
   samples:
   - subject: Notes from today
     headers: {}
     has_unsubscribe: false
 - rule: store-receipts.example
   count: 1
+  suggested: null
+  agreement: null
+  split: {}
   samples:
   - subject: 'Your receipt for order #12345'
     headers: {}
     has_unsubscribe: false
 - rule: shop-deals.example
   count: 1
+  suggested: null
+  agreement: null
+  split: {}
   samples:
   - subject: '48-hour sale: 30% off everything'
     headers:
@@ -597,6 +609,10 @@ On the test database this prints:
     has_unsubscribe: true
 - rule: weekly-digest.example
   count: 1
+  suggested: newsletter
+  agreement: 1/1
+  split:
+    newsletter: 1
   samples:
   - subject: This week in review
     headers:
@@ -607,12 +623,18 @@ On the test database this prints:
     has_unsubscribe: true
 - rule: talentbridge-partners.example
   count: 1
+  suggested: null
+  agreement: null
+  split: {}
   samples:
   - subject: Head of Engineering opportunity at a Series A startup
     headers: {}
     has_unsubscribe: false
 - rule: alice.friend@gmail.com
   count: 1
+  suggested: null
+  agreement: null
+  split: {}
   samples:
   - subject: Dinner Saturday?
     headers: {}
@@ -629,7 +651,7 @@ These tests build the test database and check the command:
 venv/bin/python -m pytest tests/test_review_senders.py
 ```
 
-Today: 20 passed.
+Today: 27 passed.
 
 ### Which mail it lists
 
@@ -677,6 +699,17 @@ their newest message.
   is the registered domain: mail from `news@mail.substack.com` is listed
   under `substack.com`.
 - `count`: how many messages from this sender are in the window.
+- `suggested`: the category to pick, from the category tags that `label`
+  already gave this sender's mail: the category most of it has. It is
+  `null` when none of the mail has a category tag yet, or when two
+  categories tie for the top (you choose).
+- `agreement`: how sure that is, as `<top>/<tagged>`: `9/10` means 9 of the
+  10 messages with a category tag have the top one. Mail with no category
+  tag does not count. `null` when no mail has a category tag.
+- `split`: how many messages carry each category tag, largest first;
+  categories with the same count are in the order of
+  `transform.categories`. A message with two category tags counts under
+  both, and once in `agreement`.
 - `samples`: every one of those messages, with no cap. Each has:
   - `subject`: the subject line.
   - `headers`: the headers that help tell bulk mail from personal mail, when

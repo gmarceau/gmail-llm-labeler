@@ -365,3 +365,88 @@ def test_review_senders_golden_output(
     rules = {e["rule"] for e in output}
     assert "substack.com" not in rules and "linkedin.com" not in rules
     assert "alice.friend@gmail.com" in rules
+
+
+# ---------------------------------------------- suggested category (9v3.1)
+
+
+class TestSuggestion:
+    """Each entry gets suggested / agreement / split from the category tags
+    'label' already gave the sender's mail."""
+
+    def test_majority_category_is_suggested(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        config = review_db(
+            [mail(f"Receipt {i}", "billing@shop.example", tags=["transaction"]) for i in range(3)]
+            + [mail("Sale", "deals@shop.example", tags=["marketing"])]
+        )
+        shop = entry(review(monkeypatch, capsys, config), "shop.example")
+        assert shop["suggested"] == "transaction"
+        assert shop["agreement"] == "3/4"
+        assert shop["split"] == {"transaction": 3, "marketing": 1}
+
+    def test_untagged_mail_does_not_count(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        config = review_db([
+            mail("Weekly", "news@letters.example", tags=["newsletter"]),
+            mail("Weekly again", "news@letters.example", tags=["newsletter"]),
+            mail("Not labeled yet", "news@letters.example"),
+            mail("Archived, starred", "news@letters.example", tags=["flagged", "promotions"]),
+        ])
+        letters = entry(review(monkeypatch, capsys, config), "letters.example")
+        assert letters["count"] == 4
+        assert letters["suggested"] == "newsletter"
+        assert letters["agreement"] == "2/2"
+        assert letters["split"] == {"newsletter": 2}
+
+    def test_no_tagged_mail_suggests_nothing(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        config = review_db([mail("Hi", "pal@fresh.example")])
+        fresh = entry(review(monkeypatch, capsys, config), "fresh.example")
+        assert fresh["suggested"] is None
+        assert fresh["agreement"] is None
+        assert fresh["split"] == {}
+
+    def test_a_tie_suggests_nothing(self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap) -> None:
+        """Split ties are listed in the order of the categories (config order)."""
+        config = review_db([
+            mail("Sale", "a@mixed.example", tags=["marketing"]),
+            mail("Order", "b@mixed.example", tags=["transaction"]),
+        ])
+        mixed = entry(review(monkeypatch, capsys, config), "mixed.example")
+        assert mixed["suggested"] is None
+        assert mixed["agreement"] == "1/2"
+        assert list(mixed["split"].items()) == [("transaction", 1), ("marketing", 1)]
+
+    def test_split_is_largest_first(self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap) -> None:
+        config = review_db(
+            [mail("Hi", "x@big.example", tags=["main"])]
+            + [mail(f"Promo {i}", "x@big.example", tags=["marketing"]) for i in range(2)]
+            + [mail(f"News {i}", "x@big.example", tags=["newsletter"]) for i in range(3)]
+        )
+        big = entry(review(monkeypatch, capsys, config), "big.example")
+        assert list(big["split"]) == ["newsletter", "marketing", "main"]
+        assert big["suggested"] == "newsletter"
+        assert big["agreement"] == "3/6"
+
+    def test_message_with_two_category_tags_counts_once_in_the_total(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        config = review_db([
+            mail("Both", "x@two.example", tags=["newsletter", "marketing"]),
+            mail("News", "x@two.example", tags=["newsletter"]),
+        ])
+        two = entry(review(monkeypatch, capsys, config), "two.example")
+        assert two["suggested"] == "newsletter"
+        assert two["agreement"] == "2/2"
+        assert two["split"] == {"newsletter": 2, "marketing": 1}
+
+    def test_new_keys_come_after_count(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        config = review_db([mail("Hi", "pal@fresh.example", tags=["main"])])
+        (e,) = review(monkeypatch, capsys, config)
+        assert list(e) == ["rule", "count", "suggested", "agreement", "split", "samples"]

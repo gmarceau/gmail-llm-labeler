@@ -66,8 +66,8 @@ def search(query: str, limit: int | None, lieer_maildir: str) -> List[Record]:
 
     Each record has the keys: id (the notmuch message id), subject, from, to,
     date (the raw Date header), body (HTML preferred over plain text), headers
-    (the classification headers, lowercase names), has_unsubscribe; plus path,
-    the file read.
+    (the classification headers, lowercase names), has_unsubscribe, tags (the
+    message's notmuch tags, sorted); plus path, the file read.
 
     limit counts messages; None means no limit. When a message has several
     files, the first by name inside lieer's Maildir is read.
@@ -91,7 +91,10 @@ def search(query: str, limit: int | None, lieer_maildir: str) -> List[Record]:
         args.append(f"--limit={limit}")
     ids = [item.removeprefix("id:") for item in _split0(_notmuch(*args, "--", scoped))]
 
-    return [_read(message_id, _lieer_file(message_id, lieer_dir)) for message_id in ids]
+    return [
+        {**_read(message_id, _lieer_file(message_id, lieer_dir)), "tags": _tags(message_id)}
+        for message_id in ids
+    ]
 
 
 def apply(lines: Iterable[str]) -> None:
@@ -116,6 +119,12 @@ def _lieer_file(message_id: str, lieer_dir: LocalPath) -> LocalPath:
             f"message {message_id!r} has no file under {lieer_dir}: {[str(f) for f in files]}"
         )
     return inside[0]
+
+
+def _tags(message_id: str) -> List[str]:
+    """The message's notmuch tags, sorted. Raises NotmuchError."""
+    out = _notmuch("search", "--output=tags", "--format=text0", "--", _id_term(message_id))
+    return sorted(_split0(out))
 
 
 def _read(message_id: str, path: LocalPath) -> Record:

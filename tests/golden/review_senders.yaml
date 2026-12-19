@@ -1,23 +1,35 @@
 - rule: carol.neighbor@gmail.com
   count: 1
+  suggested: null
+  agreement: null
+  split: {}
   samples:
   - subject: Package left at my door
     headers: {}
     has_unsubscribe: false
 - rule: bob.colleague@gmail.com
   count: 1
+  suggested: null
+  agreement: null
+  split: {}
   samples:
   - subject: Notes from today
     headers: {}
     has_unsubscribe: false
 - rule: store-receipts.example
   count: 1
+  suggested: null
+  agreement: null
+  split: {}
   samples:
   - subject: 'Your receipt for order #12345'
     headers: {}
     has_unsubscribe: false
 - rule: shop-deals.example
   count: 1
+  suggested: null
+  agreement: null
+  split: {}
   samples:
   - subject: '48-hour sale: 30% off everything'
     headers:
@@ -28,6 +40,10 @@
     has_unsubscribe: true
 - rule: weekly-digest.example
   count: 1
+  suggested: newsletter
+  agreement: 1/1
+  split:
+    newsletter: 1
   samples:
   - subject: This week in review
     headers:
@@ -38,12 +54,18 @@
     has_unsubscribe: true
 - rule: talentbridge-partners.example
   count: 1
+  suggested: null
+  agreement: null
+  split: {}
   samples:
   - subject: Head of Engineering opportunity at a Series A startup
     headers: {}
     has_unsubscribe: false
 - rule: alice.friend@gmail.com
   count: 1
+  suggested: null
+  agreement: null
+  split: {}
   samples:
   - subject: Dinner Saturday?
     headers: {}

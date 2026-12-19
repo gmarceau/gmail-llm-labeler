@@ -100,6 +100,13 @@ def test_record_has_todays_shape(notmuch_db: NotmuchCorpus) -> None:
         "feedback-id": "campaign42:shop-deals:example",
     }
     assert rec["has_unsubscribe"] is True
+    assert rec["tags"] == ["inbox", "unread"]
+
+
+def test_record_tags_are_the_messages_notmuch_tags(notmuch_db: NotmuchCorpus) -> None:
+    (rec,) = search(f"id:{CORPUS['already_categorized'].message_id}", None, LIEER)
+    assert rec["tags"] == sorted(notmuch_db.tags("already_categorized"))
+    assert "newsletter" in rec["tags"]
 
 
 def test_has_unsubscribe_false_for_personal_mail(notmuch_db: NotmuchCorpus) -> None:
