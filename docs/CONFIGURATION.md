@@ -104,8 +104,11 @@ the value of a sender rule that is not in `transform.categories`.
 Both logs hold message text, so keep them private. On Windows the default
 directory is `%LOCALAPPDATA%/gmail-llm-labeler/logs/`.
 
-`review`: which senders `review-senders --write` adds to the
-`sender_rules_file`. The report itself does not use these keys.
+`review`: which senders `review-senders` shows as rules, and so which ones
+`review-senders --write` adds to the `sender_rules_file`: the report and
+`--write` use the same two keys. `write_min_agreement` is also the share
+under which an existing rule is reported as one whose recent mail
+disagrees.
 
 | Key | Default | Meaning |
 |-----|---------|---------|

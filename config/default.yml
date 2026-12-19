@@ -8,9 +8,12 @@
 #
 # A value written ${VAR} is read from the environment variable VAR.
 # docs/CONFIGURATION.md lists every key; examples/label.yaml is a commented example.
-# review-senders --write adds a sender to sender_rules_file when at least
-# write_min_agreement of its category-tagged mail has the suggested category
-# and it has at least write_min_messages messages in the window.
+# review-senders shows a sender as a rule line, and --write adds it to
+# sender_rules_file, when at least write_min_agreement of its category-tagged
+# mail has the suggested category and it has at least write_min_messages
+# messages in the window. The listing and --write use this one rule. An
+# existing rule whose recent mail agrees under write_min_agreement is
+# reported as disagreeing.
 review:
   write_min_agreement: 0.8
   write_min_messages: 10

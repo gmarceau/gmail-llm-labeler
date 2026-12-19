@@ -73,7 +73,7 @@ ReviewDb = Callable[..., Path]
 
 @pytest.fixture
 def review_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ReviewDb:
-    """build(messages, sender_rules=..., personal_domains=...) -> a config file.
+    """build(messages, sender_rules=..., personal_domains=..., review=...) -> a config file.
 
     Builds a throwaway notmuch database of the messages (NOTMUCH_CONFIG points
     at it) and writes a 'label' config with the given rules next to it.
@@ -86,6 +86,7 @@ def review_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ReviewDb:
         messages: List[Dict[str, Any]],
         sender_rules: Dict[str, str] | None = None,
         personal_domains: Sequence[str] = (),
+        review: Dict[str, Any] | None = None,
     ) -> Path:
         now = datetime.now(UTC).replace(microsecond=0)
         corpus = {
@@ -107,7 +108,7 @@ def review_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ReviewDb:
         db = build_notmuch_corpus(tmp_path, binary, corpus)
         point_notmuch_at(db, tmp_path, monkeypatch)
         config = tmp_path / "config.yaml"
-        config.write_text(yaml.safe_dump({"pipeline": {
+        data: Dict[str, Any] = {"pipeline": {
             "extract": {"lieer_maildir": f"{LIEER_ACCOUNT}/mail"},
             "transform": {
                 "model": "qwen2.5:7b",
@@ -115,7 +116,10 @@ def review_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ReviewDb:
                 "sender_rules": sender_rules or {},
                 "personal_domains": list(personal_domains),
             },
-        }}))
+        }}
+        if review is not None:
+            data["review"] = review
+        config.write_text(yaml.safe_dump(data))
         return config
 
     return build
@@ -488,6 +492,10 @@ def receipts(n: int, tag: str = "transaction") -> List[Dict[str, Any]]:
     ]
 
 
+# The default agreement, and no minimum count: small test senders can be rules.
+LOW = {"write_min_agreement": 0.8, "write_min_messages": 1}
+
+
 class TestCompact:
     def test_sure_senders_paste_under_sender_rules(
         self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
@@ -495,7 +503,8 @@ class TestCompact:
         config = review_db(
             receipts(2)
             + [mail("Weekly", "news@letters.example", tags=["newsletter"])]
-            + [mail("Hi", "pal@fresh.example")]
+            + [mail("Hi", "pal@fresh.example")],
+            review=LOW,
         )
         out = compact(monkeypatch, capsys, config)
         assert pasted(out) == {"shop.example": "transaction", "letters.example": "newsletter"}
@@ -507,6 +516,7 @@ class TestCompact:
             + receipts(3)
             + [mail("Hi", "pal@fresh.example")],
             sender_rules={"ruled.example": "marketing"},
+            review=LOW,
         )
         assert compact(monkeypatch, capsys, config) == (
             "# 3 senders, 5 messages without a rule. Rules cover 1 of 6 messages (17%).\n"
@@ -515,10 +525,11 @@ class TestCompact:
             '  shop.example: transaction  # 3/3 · "Receipt 0", "Receipt 1", "Receipt 2"\n'
             "# newsletter\n"
             '  letters.example: newsletter  # 1/1 · "Weekly"\n'
-            "# ---- unsure: no category tag, or under 80% agreement ----\n"
+            "# ---- unsure: no category tag, under 80% agreement, or under 1 message ----\n"
             '#  fresh.example:  # no category tag · "Hi"\n'
-            "# --write would add none of these: it needs at least 10 messages and "
-            "80% agreement (the review: block of the config).\n"
+            "# --write would add these 2 rules (at least 1 message and 80% agreement): "
+            "run the same command with --write (gmail-llm review-senders --write, "
+            "or task review-senders -- --write). It keeps a .bak and prints the diff.\n"
         )
 
     def test_groups_follow_the_categories_then_the_count(
@@ -527,7 +538,8 @@ class TestCompact:
         config = review_db(
             [mail("Hi", "x@one.example", tags=["main"])]
             + [mail(f"Hi {i}", "x@two.example", tags=["main"]) for i in range(2)]
-            + [mail("News", "x@news.example", tags=["newsletter"])]
+            + [mail("News", "x@news.example", tags=["newsletter"])],
+            review=LOW,
         )
         keys = [line.split(":")[0].strip() for line in
                 compact(monkeypatch, capsys, config).splitlines()[2:-1]]
@@ -541,7 +553,8 @@ class TestCompact:
             receipts(4) + [mail("Sale", "deals@shop.example", tags=["marketing"])]
             + [mail(f"News {i}", "x@mixed.example", days_ago=2 + i, tags=["newsletter"])
                for i in range(3)]
-            + [mail("Promo", "x@mixed.example", tags=["marketing"])]
+            + [mail("Promo", "x@mixed.example", tags=["marketing"])],
+            review=LOW,
         )
         out = compact(monkeypatch, capsys, config)
         assert pasted(out) == {"shop.example": "transaction"}
@@ -560,7 +573,9 @@ class TestCompact:
     def test_untagged_mail_shows_the_count(
         self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
     ) -> None:
-        config = review_db(receipts(2) + [mail("Not labeled yet", "billing@shop.example")])
+        config = review_db(
+            receipts(2) + [mail("Not labeled yet", "billing@shop.example")], review=LOW
+        )
         out = compact(monkeypatch, capsys, config)
         assert "  shop.example: transaction  # 2/2 of 3 · " in out
 
@@ -572,7 +587,8 @@ class TestCompact:
             [mail("Same", "x@many.example", days_ago=1 + i / 10, tags=["main"]) for i in range(3)]
             + [mail(long, "x@many.example", days_ago=2, tags=["main"])]
             + [mail('Say "hi"', "x@many.example", days_ago=3, tags=["main"])]
-            + [mail("Fourth", "x@many.example", days_ago=4, tags=["main"])]
+            + [mail("Fourth", "x@many.example", days_ago=4, tags=["main"])],
+            review=LOW,
         )
         out = compact(monkeypatch, capsys, config)
         line = next(x for x in out.splitlines() if x.startswith("  many.example:"))
@@ -586,7 +602,8 @@ class TestCompact:
     ) -> None:
         config = review_db(
             receipts(3)
-            + [mail("Hi", "pal@fresh.example"), mail("Hi", "x@other.example", tags=["main"])]
+            + [mail("Hi", "pal@fresh.example"), mail("Hi", "x@other.example", tags=["main"])],
+            review=LOW,
         )
         out = compact(monkeypatch, capsys, config, "--min-count", "2")
         assert out.splitlines()[0] == (
@@ -663,6 +680,23 @@ class TestConflicts:
         )
         out = compact(monkeypatch, capsys, config)
         assert out.endswith(CONFLICTS + "# mixed.example: newsletter  # recent: marketing 1/4\n")
+
+    def test_the_threshold_is_write_min_agreement(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        """3/4 is 75%: reported under the default 80%, quiet under 70%."""
+        mixed = (
+            [mail(f"News {i}", "x@mixed.example", days_ago=2 + i, tags=["newsletter"])
+             for i in range(3)]
+            + [mail("Promo", "x@mixed.example", tags=["marketing"])]
+        )
+        rules = {"mixed.example": "newsletter"}
+        assert CONFLICTS in compact(monkeypatch, capsys, review_db(mixed, sender_rules=rules))
+        config = review_db(
+            mixed, sender_rules=rules,
+            review={"write_min_agreement": 0.7, "write_min_messages": 10},
+        )
+        assert CONFLICTS not in compact(monkeypatch, capsys, config)
 
     def test_others_largest_first(
         self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
@@ -768,7 +802,7 @@ def test_review_senders_golden_compact(
         GOLDEN_COMPACT.write_text(out)
     assert GOLDEN_COMPACT.exists(), f"run with UPDATE_GOLDEN=1 to write {GOLDEN_COMPACT}"
     assert out == GOLDEN_COMPACT.read_text()
-    assert pasted(out) == {"weekly-digest.example": "newsletter"}
+    assert pasted(out) == {}  # no sender reaches write_min_messages 10
 
 
 # ------------------------------------------------------ --write (9v3.4)
@@ -892,15 +926,21 @@ class TestWrite:
             "shop.example", "letters.example", "tiny.example", "mixed.example", "pal@gmail.com",
         }
 
-    def test_min_count_does_not_change_what_is_written(
+    def test_min_count_also_limits_what_is_written(
         self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
     ) -> None:
-        rules = with_rules_file(review_db(receipts(10)))
+        """tiny.example (2 messages) passes the review block but not --min-count 3."""
+        rules = with_rules_file(
+            review_db(sure_mail(), personal_domains=["gmail.com"]),
+            review={"write_min_agreement": 0.8, "write_min_messages": 2},
+        )
         code, _, err = write_run(
-            monkeypatch, capsys, rules.parent / "config.yaml", "--min-count", "50"
+            monkeypatch, capsys, rules.parent / "config.yaml", "--min-count", "3"
         )
         assert code == 0, err
-        assert "  shop.example: transaction  # 10/10\n" in rules.read_text()
+        added = set(load_label_file(str(rules.parent / "config.yaml"))
+                    .pipeline.transform.sender_rules) - set(OLD_RULES)
+        assert added == {"shop.example", "letters.example", "pal@gmail.com"}
 
     def test_nothing_confident_writes_nothing(
         self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
@@ -1040,11 +1080,11 @@ class TestAdditionsAndHint:
         self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
     ) -> None:
         # shop.example, letters.example and pal@gmail.com pass the default
-        # thresholds; tiny.example is sure but has 2 messages.
+        # thresholds; tiny.example agrees 2/2 but has 2 messages: unsure.
         out = compact(monkeypatch, capsys, review_db(sure_mail(), personal_domains=["gmail.com"]))
-        assert "  tiny.example: marketing  # 2/2 · " in out
+        assert "#  tiny.example: marketing  # 2/2 · " in out
         assert out.endswith(
-            "# --write would add 3 of these rules (at least 10 messages and 80% agreement): "
+            "# --write would add these 3 rules (at least 10 messages and 80% agreement): "
             "run the same command with --write (gmail-llm review-senders --write, "
             "or task review-senders -- --write). It keeps a .bak and prints the diff.\n"
         )
@@ -1057,16 +1097,21 @@ class TestAdditionsAndHint:
         data["review"] = {"write_min_agreement": 0.6, "write_min_messages": 2}
         config.write_text(yaml.safe_dump(data))
         out = compact(monkeypatch, capsys, config)
-        assert "\n# --write would add 5 of these rules (at least 2 messages and 60% agreement)" in out
+        assert "\n# --write would add these 5 rules (at least 2 messages and 60% agreement)" in out
 
-    def test_sure_but_too_few_says_why(
+    def test_one_rule_is_this_rule(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        out = compact(monkeypatch, capsys, review_db(receipts(10)))
+        assert "\n# --write would add this 1 rule (at least 10 messages and 80% agreement)" in out
+
+    def test_too_few_messages_is_unsure_and_no_hint(
         self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
     ) -> None:
         out = compact(monkeypatch, capsys, review_db(receipts(2)))
-        assert out.endswith(
-            "# --write would add none of these: it needs at least 10 messages and "
-            "80% agreement (the review: block of the config).\n"
-        )
+        assert pasted(out) == {}
+        assert "#  shop.example: transaction  # 2/2 · " in out
+        assert "--write" not in out
 
     def test_nothing_sure_no_hint(self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap) -> None:
         out = compact(monkeypatch, capsys, review_db([mail("Hi", "pal@fresh.example")]))
@@ -1084,5 +1129,64 @@ class TestAdditionsAndHint:
         out = compact(monkeypatch, capsys, review_db(sure_mail(), personal_domains=["gmail.com"]))
         assert pasted(out) == {
             "shop.example": "transaction", "letters.example": "newsletter",
-            "tiny.example": "marketing", "pal@gmail.com": "main",
+            "pal@gmail.com": "main",
         }
+
+
+# ------------- one confidence rule for the listing and --write (3z7)
+
+
+def seven_spothero() -> List[Dict[str, Any]]:
+    return [mail(f"Parking {i}", "receipts@spothero.example", days_ago=1 + i / 10,
+                 tags=["transaction"]) for i in range(7)]
+
+
+class TestOneRule:
+    def test_seven_of_seven_under_ten_is_unsure_and_not_written(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        rules = with_rules_file(review_db(seven_spothero()))
+        config = rules.parent / "config.yaml"
+        out = compact(monkeypatch, capsys, config)
+        assert pasted(out) == {}
+        assert "# ---- unsure: no category tag, under 80% agreement, or under 10 messages ----\n" in out
+        assert "#  spothero.example: transaction  # 7/7 · " in out
+        code, _, err = write_run(monkeypatch, capsys, config)
+        assert code == 0, err
+        assert rules.read_text() == RULES_TEXT
+
+    def test_seven_of_seven_under_five_is_a_rule_and_written(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        rules = with_rules_file(
+            review_db(seven_spothero()),
+            review={"write_min_agreement": 0.8, "write_min_messages": 5},
+        )
+        config = rules.parent / "config.yaml"
+        out = compact(monkeypatch, capsys, config)
+        assert pasted(out) == {"spothero.example": "transaction"}
+        code, _, err = write_run(monkeypatch, capsys, config)
+        assert code == 0, err
+        assert "  spothero.example: transaction  # 7/7\n" in rules.read_text()
+
+    @pytest.mark.parametrize("review", [
+        None,
+        {"write_min_agreement": 0.8, "write_min_messages": 2},
+        {"write_min_agreement": 0.6, "write_min_messages": 2},
+        {"write_min_agreement": 0.95, "write_min_messages": 1},
+    ])
+    @pytest.mark.parametrize("min_count", ["1", "3", "10"])
+    def test_the_listing_is_what_write_appends(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap,
+        review: Dict[str, Any] | None, min_count: str,
+    ) -> None:
+        rules = with_rules_file(
+            review_db(sure_mail() + seven_spothero(), personal_domains=["gmail.com"]),
+            review=review,
+        )
+        config = rules.parent / "config.yaml"
+        listed = pasted(compact(monkeypatch, capsys, config, "--min-count", min_count))
+        code, _, err = write_run(monkeypatch, capsys, config, "--min-count", min_count)
+        assert code == 0, err
+        got = dict(load_label_file(str(config)).pipeline.transform.sender_rules)
+        assert {k: v for k, v in got.items() if k not in OLD_RULES} == listed

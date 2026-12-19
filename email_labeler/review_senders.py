@@ -7,16 +7,20 @@ the category tags 'label' already gave that mail.
 The default output (render_compact) is valid YAML: a summary comment, a
 comment saying these are new rules to add (existing rules are kept), then
 '  key: category  # 9/10 · "subject", ...' lines grouped by category, ready
-to paste under sender_rules:, then the unsure senders (no suggestion, or
-under SURE_SHARE agreement) commented out. --verbose prints the full list
-instead: every message's subject, classification headers and
+to paste under sender_rules:, then the unsure senders commented out. One
+rule decides which is which, for the listing and for --write alike
+(confident): a suggestion that at least review.write_min_agreement of the
+sender's category-tagged mail agrees on, and at least
+review.write_min_messages messages in the window. --verbose prints the full
+list instead: every message's subject, classification headers and
 has_unsubscribe. --min-count hides the senders with fewer messages.
 
 Both end with the rules whose recent mail disagrees (conflicts): the
-sender_rules whose own category is on under SURE_SHARE of their tagged mail
-in the window, commented out. A report only: no rule is ever changed. The
-default output without --write then ends with one comment line on how many
-rules --write would add, and the command (render_write_hint).
+sender_rules whose own category is on under review.write_min_agreement of
+their tagged mail in the window, commented out. A report only: no rule is
+ever changed. The default output without --write then ends with one comment
+line on how many rules --write would add, and the command
+(render_write_hint); none, no line.
 
 Which mail: lieer's Maildir only (notmuch_mail.search), received in the
 --since window, and either selected by extract.notmuch_query or already
@@ -24,10 +28,10 @@ carrying a category tag. That is the mail 'label' sees; sent mail and mail
 archived by hand are left out.
 
 The subjects are printed on the terminal only: nothing is logged. No file
-is written, except with --write (write_rules): the senders that the review:
-config block's thresholds call confident are appended, as one dated batch, at
-the end of the sender_rules: mapping of the sender_rules_file. The rest of the
-file stays byte for byte; existing rules are never changed.
+is written, except with --write (write_rules): exactly the rule lines the
+listing shows (confident, and --min-count applies) are appended, as one dated
+batch, at the end of the sender_rules: mapping of the sender_rules_file. The
+rest of the file stays byte for byte; existing rules are never changed.
 """
 
 import difflib
@@ -57,9 +61,6 @@ from .label_config import (
 from .notmuch_mail import Record, search
 
 DEFAULT_SINCE = "4weeks"
-# A suggestion this share of the tagged mail agrees on is printed as a rule;
-# below it, the sender goes in the commented-out unsure block.
-SURE_SHARE = 0.8
 # The compact output shows this many distinct subjects per sender, each cut
 # at SUBJECT_WIDTH characters.
 SUBJECTS = 3
@@ -192,14 +193,6 @@ def covered_count(records: Iterable[Record], sender_rules: Mapping[str, str]) ->
     return sum(1 for rec in records if is_covered(rec["from"], sender_rules))
 
 
-def is_sure(entry: Entry) -> bool:
-    """True when the entry has a suggestion that at least SURE_SHARE of its tagged mail agrees on."""
-    if entry["suggested"] is None:
-        return False
-    top, tagged = (int(n) for n in entry["agreement"].split("/"))
-    return bool(top >= SURE_SHARE * tagged)
-
-
 def yaml_key(key: str) -> str:
     """key as a YAML mapping key: bare when YAML reads it back as itself, else quoted."""
     try:
@@ -251,14 +244,16 @@ def plural(n: int, word: str) -> str:
 def render_compact(
     entries: Sequence[Entry],
     categories: Sequence[str],
+    review: LabelReview,
     *,
     covered: int,
     total: int,
     hidden: int,
 ) -> str:
-    """The default output: a summary comment, then the sure entries grouped by
-    category (in the order of categories), indented to paste under
-    sender_rules:, then the unsure entries commented out.
+    """The default output: a summary comment, then the confident entries
+    (confident, under the review block) grouped by category (in the order of
+    categories), indented to paste under sender_rules:, then the unsure
+    entries commented out.
 
     entries are the printed ones (largest first); covered and total are the
     window's messages a rule covers and all of them; hidden is how many
@@ -272,56 +267,51 @@ def render_compact(
     summary += f" ({round(100 * covered / total)}%)." if total else "."
     lines = [summary, ADDITIONS_ONLY] if entries else [summary]
 
-    sure = [e for e in entries if is_sure(e)]
+    sure = confident(entries, review)
     for category in categories:
         group = [e for e in sure if e["suggested"] == category]
         if group:
             lines.append(f"# {category}")
             lines += [f"  {entry_line(e)}" for e in group]
 
-    unsure = [e for e in entries if not is_sure(e)]
+    unsure = [e for e in entries if e not in sure]
     if unsure:
         lines.append(
-            f"# ---- unsure: no category tag, or under {round(100 * SURE_SHARE)}% agreement ----"
+            f"# ---- unsure: no category tag, under {round(100 * review.write_min_agreement)}% "
+            f"agreement, or under {plural(review.write_min_messages, 'message')} ----"
         )
         lines += [f"#  {entry_line(e)}" for e in unsure]
     return "\n".join(lines) + "\n"
 
 
-def render_write_hint(writable_count: int, any_sure: bool, review: LabelReview) -> str:
+def render_write_hint(count: int, review: LabelReview) -> str:
     """The last line of the default output, when --write is not given: how
-    many rules --write would add (writable_count, from writable() on every
-    sender, --min-count or not) and the command. When it would add none but
-    some sender is sure: why not, in one line. No sure sender: "" (nothing
-    to suggest)."""
-    needs = (
-        f"at least {plural(review.write_min_messages, 'message')} and "
-        f"{round(100 * review.write_min_agreement)}% agreement"
+    many rules --write would add (count: the rule lines shown) and the
+    command. None: "" (nothing to suggest)."""
+    if not count:
+        return ""
+    these = "this 1 rule" if count == 1 else f"these {count} rules"
+    return (
+        f"# --write would add {these} (at least "
+        f"{plural(review.write_min_messages, 'message')} and "
+        f"{round(100 * review.write_min_agreement)}% agreement): "
+        "run the same command with --write (gmail-llm review-senders --write, "
+        "or task review-senders -- --write). It keeps a .bak and prints the diff.\n"
     )
-    if writable_count:
-        return (
-            f"# --write would add {writable_count} of these rules ({needs}): "
-            "run the same command with --write (gmail-llm review-senders --write, "
-            "or task review-senders -- --write). It keeps a .bak and prints the diff.\n"
-        )
-    if any_sure:
-        return (
-            f"# --write would add none of these: it needs {needs} "
-            "(the review: block of the config).\n"
-        )
-    return ""
 
 
 def conflicts(
     records: Iterable[Record],
     sender_rules: Mapping[str, str],
     categories: Sequence[str],
+    min_agreement: float,
 ) -> List[Entry]:
     """The sender_rules whose mail in the window mostly carries other category tags.
 
     Each record goes to the rule that covers its sender (classify.sender_rule:
     the address before the domain). A rule is listed when its own category is
-    on under SURE_SHARE of its category-tagged mail; a rule with no tagged
+    on under min_agreement (review.write_min_agreement) of its category-tagged
+    mail; a rule with no tagged
     mail is not. Each entry: {"rule", "category", "count", "tagged", "split"}
     (split as in suggest), largest count first.
     """
@@ -336,7 +326,7 @@ def conflicts(
         tagged = [t for t in tag_sets if t]
         category = sender_rules[rule]
         own = sum(1 for t in tagged if category in t)
-        if tagged and own < SURE_SHARE * len(tagged):
+        if tagged and own < min_agreement * len(tagged):
             found.append({
                 "rule": rule,
                 "category": category,
@@ -375,16 +365,17 @@ class CannotWrite(CLIError):
     old rules plus the new ones. The file is left as it was."""
 
 
-def writable(entries: Iterable[Entry], min_agreement: float, min_messages: int) -> List[Entry]:
-    """The entries --write adds: a suggestion that at least min_agreement of
-    the sender's category-tagged mail agrees on, and at least min_messages
+def confident(entries: Iterable[Entry], review: LabelReview) -> List[Entry]:
+    """The entries that are rules, in the listing and for --write: a
+    suggestion that at least review.write_min_agreement of the sender's
+    category-tagged mail agrees on, and at least review.write_min_messages
     messages in the window. Order kept."""
     found = []
     for e in entries:
-        if e["suggested"] is None or e["count"] < min_messages:
+        if e["suggested"] is None or e["count"] < review.write_min_messages:
             continue
         top, tagged = (int(n) for n in e["agreement"].split("/"))
-        if top >= min_agreement * tagged:
+        if top >= review.write_min_agreement * tagged:
             found.append(e)
     return found
 
@@ -454,11 +445,11 @@ def write_rules(
     out: TextIO,
     day: date,
 ) -> None:
-    """--write: append the writable entries to the sender_rules_file.
+    """--write: append the confident entries to the sender_rules_file.
 
     Checks that the new text, read with the same config (load_label_file), gives
     the old rules plus the new ones and nothing else; writes <file>.bak; prints
-    the unified diff on out; replaces the file in one step. No writable entry:
+    the unified diff on out; replaces the file in one step. No confident entry:
     says so on out, writes nothing. Raises CannotWrite (no sender_rules_file,
     or a text that does not check out) or misty_config.ConfigError, and the
     file is left as it was.
@@ -470,7 +461,7 @@ def write_rules(
             "and --write does not edit the config"
         )
     review = loaded.review
-    chosen = writable(entries, review.write_min_agreement, review.write_min_messages)
+    chosen = confident(entries, review)
     if not chosen:
         out.write(
             "review-senders --write: no sender has at least "
@@ -526,8 +517,8 @@ def run(
 ) -> None:
     """Print the senders with at least min_count messages on out: the compact
     rule lines, or with verbose the full YAML list (every sample, its headers
-    and has_unsubscribe). With write, then append the confident ones to the
-    sender_rules_file (write_rules; config_path is the --config file loaded,
+    and has_unsubscribe). With write, then append the confident ones among
+    them (the rule lines) to the sender_rules_file (write_rules; config_path is the --config file loaded,
     today dates the batch, default the local date). Raises CLIError
     (BadSince, NotmuchError, CannotWrite).
     """
@@ -535,6 +526,7 @@ def run(
     t = config.transform
     query = review_query(since, config.extract.notmuch_query, t.categories)
     records = list(search(query, None, config.extract.lieer_maildir))
+    review = loaded.review
     every = candidates(records, t.sender_rules, t.personal_domains, t.categories)
     shown = [e for e in every if e["count"] >= min_count]
     if verbose:
@@ -543,16 +535,16 @@ def run(
         out.write("\n")
     else:
         out.write(render_compact(
-            shown, t.categories,
+            shown, t.categories, review,
             covered=covered_count(records, t.sender_rules),
             total=len(records),
             hidden=len(every) - len(shown),
         ))
-    out.write(render_conflicts(conflicts(records, t.sender_rules, t.categories)))
+    out.write(render_conflicts(
+        conflicts(records, t.sender_rules, t.categories, review.write_min_agreement)
+    ))
     if write:
-        write_rules(loaded, config_path, every, out, today or date.today())
+        write_rules(loaded, config_path, shown, out, today or date.today())
     elif not verbose:
-        review = loaded.review
-        ready = writable(every, review.write_min_agreement, review.write_min_messages)
-        out.write(render_write_hint(len(ready), any(is_sure(e) for e in shown), review))
+        out.write(render_write_hint(len(confident(shown, review)), review))
     out.flush()
