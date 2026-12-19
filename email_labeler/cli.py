@@ -129,8 +129,10 @@ class ReviewSenders(cli.Application):
     Default: a summary line, then 'key: category  # agreement · subjects'
     lines grouped by suggested category, then the unsure senders commented
     out, then the rules whose recent mail disagrees (report only).
-    --verbose: the full YAML list. Reads notmuch (review_senders.py). A
-    bad --since or --min-count, a bad config or notmuch failing exits 2.
+    --verbose: the full YAML list. --write: then append the confident
+    suggestions to the sender_rules_file (the review: config block says which).
+    Reads notmuch (review_senders.py). A bad --since or --min-count, a bad
+    config, notmuch failing or a --write that cannot write exits 2.
     """
 
     DESCRIPTION = (
@@ -156,12 +158,19 @@ class ReviewSenders(cli.Application):
         help="Print the full YAML list instead: every subject, its headers, has_unsubscribe, "
         "the category split",
     )
+    write = cli.Flag(
+        "--write",
+        help="Then append the confident suggestions (review.write_min_agreement, "
+        "review.write_min_messages) to the sender_rules_file, as a dated batch; "
+        "writes <file>.bak and prints the diff",
+    )
 
     def main(self) -> int:
         loaded = load_label_file(self.config)
         review_senders_module.run(
-            loaded.pipeline, self.since, sys.stdout,
+            loaded, self.since, sys.stdout,
             min_count=self.min_count, verbose=self.verbose,
+            write=self.write, config_path=self.config,
         )
         return 0
 

@@ -11,14 +11,16 @@ To regenerate the golden output after a deliberate change:
 import logging
 import os
 import sys
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Sequence, Tuple
 
 import pytest
 import yaml
+from misty_config import ConfigError
 
 from email_labeler import cli
+from email_labeler.label_config import load_label_file
 from tests.helpers.corpus import (
     LIEER_ACCOUNT,
     CorpusMessage,
@@ -764,3 +766,252 @@ def test_review_senders_golden_compact(
     assert GOLDEN_COMPACT.exists(), f"run with UPDATE_GOLDEN=1 to write {GOLDEN_COMPACT}"
     assert out == GOLDEN_COMPACT.read_text()
     assert pasted(out) == {"weekly-digest.example": "newsletter"}
+
+
+# ------------------------------------------------------ --write (9v3.4)
+
+
+RULES_TEXT = """\
+# My rules. This comment stays.
+sender_rules:
+  # people
+  friend@gmail.com: main
+  old.example: newsletter   # kept as is
+
+# Freemail: broken out per sender.
+personal_domains:
+  - gmail.com
+"""
+OLD_RULES = {"friend@gmail.com": "main", "old.example": "newsletter"}
+
+
+def with_rules_file(
+    config: Path, text: str = RULES_TEXT, review: Dict[str, Any] | None = None
+) -> Path:
+    """Turn a review_db config into one whose rules live in rules.yaml (text),
+    next to it, with the given review: block. Returns the rules file."""
+    data = yaml.safe_load(config.read_text())
+    transform = data["pipeline"]["transform"]
+    del transform["sender_rules"], transform["personal_domains"]
+    transform["sender_rules_file"] = "rules.yaml"
+    if review is not None:
+        data["review"] = review
+    config.write_text(yaml.safe_dump(data))
+    rules = config.parent / "rules.yaml"
+    rules.write_text(text)
+    return rules
+
+
+def write_run(
+    monkeypatch: MP, capsys: Cap, config: Path, *extra: str
+) -> Tuple[int, str, str]:
+    return run_cli(monkeypatch, capsys, "review-senders", "--config", str(config), "--write", *extra)
+
+
+def batch_header() -> str:
+    return f"  # ---- {date.today().isoformat()} review-senders batch ----\n"
+
+
+def sure_mail() -> List[Dict[str, Any]]:
+    """shop.example: 10 transaction; letters.example: 9 newsletter + 1 marketing;
+    tiny.example: 2 marketing (too few); mixed.example: 6 newsletter + 4 marketing
+    (60%: too unsure); pal@gmail.com: 10 main (a personal-domain address)."""
+    return (
+        receipts(10)
+        + [mail(f"News {i}", "news@letters.example", days_ago=2 + i / 10, tags=["newsletter"])
+           for i in range(9)]
+        + [mail("Promo", "news@letters.example", days_ago=3, tags=["marketing"])]
+        + [mail(f"Sale {i}", "x@tiny.example", days_ago=2, tags=["marketing"]) for i in range(2)]
+        + [mail(f"Mixed {i}", "x@mixed.example", days_ago=4 + i / 10,
+                tags=["newsletter" if i < 6 else "marketing"]) for i in range(10)]
+        + [mail(f"Hi {i}", "pal@gmail.com", days_ago=5 + i / 10, tags=["main"])
+           for i in range(10)]
+    )
+
+
+class TestWrite:
+    def test_appends_a_dated_batch_at_the_end_of_sender_rules(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        rules = with_rules_file(review_db(sure_mail(), personal_domains=["gmail.com"]))
+        code, out, err = write_run(monkeypatch, capsys, rules.parent / "config.yaml")
+        assert code == 0, err
+        batch = (
+            batch_header()
+            + "  # transaction\n"
+            + "  shop.example: transaction  # 10/10\n"
+            + "  # newsletter\n"
+            + "  letters.example: newsletter  # 9/10\n"
+            + "  # main\n"
+            + "  pal@gmail.com: main  # 10/10\n"
+        )
+        cut = RULES_TEXT.index("\n\n# Freemail")
+        assert rules.read_text() == RULES_TEXT[: cut + 1] + batch + RULES_TEXT[cut + 1:]
+
+    def test_the_new_file_loads_with_the_old_rules_and_the_new(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        rules = with_rules_file(review_db(sure_mail(), personal_domains=["gmail.com"]))
+        code, _, err = write_run(monkeypatch, capsys, rules.parent / "config.yaml")
+        assert code == 0, err
+        loaded = load_label_file(str(rules.parent / "config.yaml")).pipeline.transform
+        assert loaded.sender_rules == {
+            **OLD_RULES, "shop.example": "transaction", "letters.example": "newsletter",
+            "pal@gmail.com": "main",
+        }
+        assert loaded.personal_domains == ("gmail.com",)
+
+    def test_writes_a_backup_and_prints_the_diff(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        rules = with_rules_file(review_db(receipts(10)))
+        code, out, err = write_run(monkeypatch, capsys, rules.parent / "config.yaml")
+        assert code == 0, err
+        assert (rules.parent / "rules.yaml.bak").read_text() == RULES_TEXT
+        assert f"--- {rules}\n+++ {rules}\n" in out
+        assert "\n+  shop.example: transaction  # 10/10\n" in out
+        assert "\n-" not in out.split(f"+++ {rules}\n")[1]  # only additions
+        # The report comes first, as without --write.
+        assert out.startswith("# 1 sender, 10 messages without a rule.")
+
+    def test_the_thresholds_come_from_the_review_block(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        rules = with_rules_file(
+            review_db(sure_mail(), personal_domains=["gmail.com"]),
+            review={"write_min_agreement": 0.6, "write_min_messages": 2},
+        )
+        code, _, err = write_run(monkeypatch, capsys, rules.parent / "config.yaml")
+        assert code == 0, err
+        added = set(load_label_file(str(rules.parent / "config.yaml"))
+                    .pipeline.transform.sender_rules) - set(OLD_RULES)
+        assert added == {
+            "shop.example", "letters.example", "tiny.example", "mixed.example", "pal@gmail.com",
+        }
+
+    def test_min_count_does_not_change_what_is_written(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        rules = with_rules_file(review_db(receipts(10)))
+        code, _, err = write_run(
+            monkeypatch, capsys, rules.parent / "config.yaml", "--min-count", "50"
+        )
+        assert code == 0, err
+        assert "  shop.example: transaction  # 10/10\n" in rules.read_text()
+
+    def test_nothing_confident_writes_nothing(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        rules = with_rules_file(review_db(receipts(3)))
+        code, out, err = write_run(monkeypatch, capsys, rules.parent / "config.yaml")
+        assert code == 0, err
+        assert rules.read_text() == RULES_TEXT
+        assert not (rules.parent / "rules.yaml.bak").exists()
+        assert out.endswith(
+            "review-senders --write: no sender has at least 10 messages and 80% agreement; "
+            "nothing written\n"
+        )
+
+    def test_existing_rules_are_never_changed(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        """old.example's mail now says marketing: a conflict, reported, not written."""
+        rules = with_rules_file(review_db(
+            [mail(f"Sale {i}", "x@old.example", days_ago=1 + i / 10, tags=["marketing"])
+             for i in range(10)]
+        ))
+        code, out, err = write_run(monkeypatch, capsys, rules.parent / "config.yaml")
+        assert code == 0, err
+        assert CONFLICTS in out
+        assert rules.read_text() == RULES_TEXT
+
+    def test_follows_the_files_indent(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        text = "sender_rules:\n    old.example: newsletter\n"
+        rules = with_rules_file(review_db(receipts(10)), text=text)
+        code, _, err = write_run(monkeypatch, capsys, rules.parent / "config.yaml")
+        assert code == 0, err
+        assert rules.read_text() == (
+            text + batch_header().replace("  ", "    ", 1)
+            + "    # transaction\n    shop.example: transaction  # 10/10\n"
+        )
+
+    @pytest.mark.parametrize("text", ["", "personal_domains:\n  - gmail.com\n",
+                                      "personal_domains: [gmail.com]"])
+    def test_no_sender_rules_key_starts_one_at_the_end(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap, text: str
+    ) -> None:
+        rules = with_rules_file(review_db(receipts(10)), text=text)
+        code, _, err = write_run(monkeypatch, capsys, rules.parent / "config.yaml")
+        assert code == 0, err
+        prefix = text if text.endswith("\n") or not text else text + "\n"
+        assert rules.read_text() == (
+            prefix + "sender_rules:\n" + batch_header()
+            + "  # transaction\n  shop.example: transaction  # 10/10\n"
+        )
+
+    def test_an_empty_sender_rules_key_gets_the_batch_under_it(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        text = "sender_rules:\npersonal_domains:\n  - gmail.com\n"
+        rules = with_rules_file(review_db(receipts(10)), text=text)
+        code, _, err = write_run(monkeypatch, capsys, rules.parent / "config.yaml")
+        assert code == 0, err
+        assert rules.read_text() == (
+            "sender_rules:\n" + batch_header()
+            + "  # transaction\n  shop.example: transaction  # 10/10\n"
+            + "personal_domains:\n  - gmail.com\n"
+        )
+
+    def test_a_flow_mapping_is_refused(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        text = "sender_rules: {old.example: newsletter}\n"
+        rules = with_rules_file(review_db(receipts(10)), text=text)
+        code, _, err = write_run(monkeypatch, capsys, rules.parent / "config.yaml")
+        assert code == 2
+        assert "not a block mapping" in err
+        assert rules.read_text() == text
+        assert not (rules.parent / "rules.yaml.bak").exists()
+
+    def test_a_new_text_that_does_not_load_is_refused(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        """Whatever load_label_file refuses in the new text, the file stays."""
+        from email_labeler import review_senders
+
+        def refuse(*args: Any, **kwargs: Any) -> Any:
+            if kwargs.get("sender_rules_text") is not None:
+                raise ConfigError("Invalid sender_rules_file: refused for the test")
+            return load_label_file(*args, **kwargs)
+
+        rules = with_rules_file(review_db(receipts(10)))
+        monkeypatch.setattr(review_senders, "load_label_file", refuse)
+        code, _, err = write_run(monkeypatch, capsys, rules.parent / "config.yaml")
+        assert code == 2
+        assert "refused for the test" in err
+        assert rules.read_text() == RULES_TEXT
+        assert not (rules.parent / "rules.yaml.bak").exists()
+
+    def test_a_new_text_that_reads_back_wrong_is_refused(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        """Two sender_rules: keys: YAML keeps the last, the batch goes in the
+        first, so the new rules do not read back."""
+        text = "sender_rules:\n  a.example: main\nsender_rules:\n  old.example: newsletter\n"
+        rules = with_rules_file(review_db(receipts(10)), text=text)
+        code, _, err = write_run(monkeypatch, capsys, rules.parent / "config.yaml")
+        assert code == 2, err
+        assert "does not read back" in err
+        assert rules.read_text() == text
+
+    def test_inline_rules_are_refused(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        config = review_db(receipts(10), sender_rules={"old.example": "newsletter"})
+        before = config.read_text()
+        code, _, err = write_run(monkeypatch, capsys, config)
+        assert code == 2
+        assert "sender_rules_file" in err
+        assert config.read_text() == before

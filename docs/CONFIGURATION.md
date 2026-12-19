@@ -41,8 +41,9 @@ pipeline:
 
 ## Every key
 
-The file has two top-level blocks: `pipeline` (required) and `paths`
-(optional). `pipeline` has three blocks: `extract`, `transform` and `load`.
+The file has three top-level blocks: `pipeline` (required), `paths` and
+`review` (both optional). `pipeline` has three blocks: `extract`,
+`transform` and `load`.
 
 `pipeline.extract`: which mail to classify.
 
@@ -103,6 +104,14 @@ the value of a sender rule that is not in `transform.categories`.
 Both logs hold message text, so keep them private. On Windows the default
 directory is `%LOCALAPPDATA%/gmail-llm-labeler/logs/`.
 
+`review`: which senders `review-senders --write` adds to the
+`sender_rules_file`. The report itself does not use these keys.
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `write_min_agreement` | `0.8` | The suggested category's share of the sender's mail with a category tag. Above 0, at most 1. |
+| `write_min_messages` | `10` | The sender's messages in the `--since` window, tagged or not. At least 1. |
+
 ## `extract.lieer_maildir`
 
 lieer's Maildir: the directory where lieer keeps the Gmail mail. Required;
@@ -151,6 +160,9 @@ without one. `config/default.yml` points at `../sender_rules.yaml`, in the
 repo root. That file holds real addresses, so it is gitignored: never commit
 it. Without `--config` the commands fail until it exists; an empty file is
 fine.
+
+`review-senders --write` appends to this file (see USAGE_GUIDE.md). It needs
+`sender_rules:` written one rule per line, not as `{...}` on one line.
 
 ## `transform.openrouter`: the remote backend
 

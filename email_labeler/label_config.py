@@ -1,10 +1,11 @@
 """The config of 'label': one pydantic model, checked in full at load.
 
-A `paths:` block and a `pipeline:` block with extract, transform and load
-(the shape of the old pipeline's config, with only the settings 'label' uses,
-under the same key names):
+A `paths:` block, a `review:` block and a `pipeline:` block with extract,
+transform and load (the shape of the old pipeline's config, with only the
+settings 'label' uses, under the same key names):
 
     paths:     llm_log_file, error_log_file
+    review:    write_min_agreement, write_min_messages (review-senders --write)
     extract:   lieer_maildir (required), notmuch_query
     transform: llm_service (ollama only; see ON_DEMAND_ERROR), model (required), categories (required),
                temperature, think, gpt_oss_reasoning, max_content_length, timeout,
@@ -89,19 +90,22 @@ def removed_keys_in(data: Any) -> List[str]:
 
 
 def read_sender_rules_relative_to(
-    sender_rules_file: str, base_dir: LocalPath, config_path: str
+    sender_rules_file: str, base_dir: LocalPath, config_path: str, text: str | None = None
 ) -> Tuple[Dict[str, Any], str]:
     """Read a sender_rules_file relative to base_dir (the directory of the
     config file, or the config/ directory of the cascade). Returns its
     {sender_rules, personal_domains} (both always present, empty when the file
     leaves them out or empty) and the path it was read from, for errors.
 
+    With text, that text is read as the file's content and the file is not
+    opened (review-senders --write checks a new text before writing it).
+
     Checks the file's shape only (a mapping with no other keys); the caller
     checks the value types."""
     rules_file = base_dir / sender_rules_file
     rules_path = str(rules_file)
     try:
-        rules_data = yaml.safe_load(rules_file.read()) or {}
+        rules_data = yaml.safe_load(rules_file.read() if text is None else text) or {}
     except OSError as e:
         raise ConfigError(
             f"Could not read sender_rules_file {sender_rules_file!r} "
@@ -299,10 +303,22 @@ class LabelConfig(_Strict):
         return load_label_file(path).pipeline
 
 
+class LabelReview(_Strict):
+    """The `review:` block: which suggestions 'review-senders --write' adds
+    to the sender_rules_file. The printed report does not use it."""
+
+    # The suggested category's share of the sender's category-tagged mail.
+    write_min_agreement: float = Field(default=0.8, gt=0, le=1)
+    # The sender's messages in the --since window, tagged or not.
+    write_min_messages: int = Field(default=10, ge=1)
+
+
 class LabelFile(_Strict):
-    """The whole file: `paths:` and `pipeline:`. Unknown top-level keys fail."""
+    """The whole file: `paths:`, `review:` and `pipeline:`. Unknown top-level
+    keys fail."""
 
     paths: LabelPaths = LabelPaths()
+    review: LabelReview = LabelReview()
     pipeline: LabelConfig
 
     @model_validator(mode="before")
@@ -319,20 +335,44 @@ def default_config_dir() -> str:
     return str(misty_config.find_config_dir(__file__))
 
 
-def load_label_file(path: str | None = None, config_dir: str | None = None) -> LabelFile:
+def config_base_dir(path: str | None = None, config_dir: str | None = None) -> LocalPath:
+    """The directory a sender_rules_file is relative to: the directory of the
+    file path, or without one config_dir (default: default_config_dir())."""
+    if path is not None:
+        return local.path(path).dirname
+    return local.path(config_dir or default_config_dir())
+
+
+def sender_rules_file_path(
+    loaded: LabelFile, path: str | None = None, config_dir: str | None = None
+) -> LocalPath | None:
+    """Where the sender_rules_file of a config loaded with (path, config_dir)
+    is, or None when the config names none (inline rules)."""
+    rules_file = loaded.pipeline.transform.sender_rules_file
+    return config_base_dir(path, config_dir) / rules_file if rules_file else None
+
+
+def load_label_file(
+    path: str | None = None,
+    config_dir: str | None = None,
+    *,
+    sender_rules_text: str | None = None,
+) -> LabelFile:
     """Load and check the config of 'label'. Raises misty_config.ConfigError.
 
     With path, that one file; without, the misty cascade in config_dir
     (default: default_config_dir()). A sender_rules_file is relative to the
-    file, or to config_dir.
+    file, or to config_dir. With sender_rules_text, that text stands for the
+    content of the sender_rules_file (review-senders --write checks a new text
+    this way before writing it); ignored when the config names no such file.
     """
+    base_dir = config_base_dir(path, config_dir)
     if path is not None:
-        source, base_dir = path, local.path(path).dirname
+        source = path
         loaded = misty_config.load_file(path, LabelFile)
     else:
-        config_dir = config_dir or default_config_dir()
-        source, base_dir = config_dir, local.path(config_dir)
-        loaded = misty_config.load(config_dir, LabelFile)
+        source = str(base_dir)
+        loaded = misty_config.load(source, LabelFile)
 
     # The models are frozen, so a sender_rules_file is merged into the dumped
     # config and the whole file is built again. The first build passed, so an
@@ -341,7 +381,7 @@ def load_label_file(path: str | None = None, config_dir: str | None = None) -> L
     rules_source = source
     if transform.sender_rules_file:
         rules, rules_source = read_sender_rules_relative_to(
-            transform.sender_rules_file, base_dir, source
+            transform.sender_rules_file, base_dir, source, sender_rules_text
         )
         data = loaded.model_dump()
         data["pipeline"]["transform"].update(rules)

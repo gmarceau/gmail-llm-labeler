@@ -562,3 +562,43 @@ def test_validate_config_missing_file_exits_2(
     code, out = validate(monkeypatch, capsys, tmp_path / "nope.yaml")
     assert code == 2
     assert "nope.yaml" in out.err
+
+
+# ------------------------------------------------ review: (9v3.4)
+
+
+def test_review_block_defaults(tmp_path: Path) -> None:
+    review = load_label_file(str(write(tmp_path, minimal()))).review
+    assert (review.write_min_agreement, review.write_min_messages) == (0.8, 10)
+
+
+def test_review_block_is_read(tmp_path: Path) -> None:
+    data = minimal()
+    data["review"] = {"write_min_agreement": 1, "write_min_messages": 3}
+    review = load_label_file(str(write(tmp_path, data))).review
+    assert (review.write_min_agreement, review.write_min_messages) == (1.0, 3)
+
+
+@pytest.mark.parametrize("review", [
+    {"write_min_agreement": 0},
+    {"write_min_agreement": 1.5},
+    {"write_min_messages": 0},
+    {"write_min_messages": "ten"},
+    {"min_count": 3},
+])
+def test_bad_review_block_fails_at_load(tmp_path: Path, review: Dict[str, Any]) -> None:
+    data = minimal()
+    data["review"] = review
+    with pytest.raises(ConfigError, match="review"):
+        load_label_file(str(write(tmp_path, data)))
+
+
+def test_sender_rules_text_stands_for_the_file(tmp_path: Path) -> None:
+    (tmp_path / "rules.yaml").write_text("sender_rules:\n  a@b.com: main\n")
+    data = minimal()
+    data["pipeline"]["transform"]["sender_rules_file"] = "rules.yaml"
+    path = str(write(tmp_path, data))
+    loaded = load_label_file(path, sender_rules_text="sender_rules:\n  c.com: newsletter\n")
+    assert loaded.pipeline.transform.sender_rules == {"c.com": "newsletter"}
+    with pytest.raises(ConfigError, match="configured categories"):
+        load_label_file(path, sender_rules_text="sender_rules:\n  c.com: nope\n")

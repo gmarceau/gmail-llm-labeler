@@ -20,12 +20,22 @@ Which mail: lieer's Maildir only (notmuch_mail.search), received in the
 carrying a category tag. That is the mail 'label' sees; sent mail and mail
 archived by hand are left out.
 
-The subjects are printed on the terminal only: nothing is logged and no file
-is written.
+The subjects are printed on the terminal only: nothing is logged. No file
+is written, except with --write (write_rules): the senders that the review:
+config block's thresholds call confident are appended, as one dated batch, at
+the end of the sender_rules: mapping of the sender_rules_file. The rest of the
+file stays byte for byte; existing rules are never changed.
 """
 
+import difflib
 import json
+import os
+import re
+import shutil
+import tempfile
 from collections import Counter
+from datetime import date
+from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Sequence, TextIO
 
 import pydash
@@ -34,7 +44,7 @@ import yaml
 from .classify import sender_rule
 from .errors import CLIError
 from .headers import extract_address, extract_domain
-from .label_config import LabelConfig
+from .label_config import LabelConfig, LabelFile, load_label_file, sender_rules_file_path
 from .notmuch_mail import Record, search
 
 DEFAULT_SINCE = "4weeks"
@@ -321,18 +331,169 @@ def render_conflicts(entries: Sequence[Entry]) -> str:
     return "\n".join(lines) + "\n"
 
 
+class CannotWrite(CLIError):
+    """--write cannot add the rules: no sender_rules_file, a sender_rules:
+    that is not a block mapping, or a new text that does not load back as the
+    old rules plus the new ones. The file is left as it was."""
+
+
+def writable(entries: Iterable[Entry], min_agreement: float, min_messages: int) -> List[Entry]:
+    """The entries --write adds: a suggestion that at least min_agreement of
+    the sender's category-tagged mail agrees on, and at least min_messages
+    messages in the window. Order kept."""
+    found = []
+    for e in entries:
+        if e["suggested"] is None or e["count"] < min_messages:
+            continue
+        top, tagged = (int(n) for n in e["agreement"].split("/"))
+        if top >= min_agreement * tagged:
+            found.append(e)
+    return found
+
+
+def render_batch(
+    entries: Sequence[Entry], categories: Sequence[str], day: date, indent: str = "  "
+) -> str:
+    """The batch --write appends, one line each, every line starting with indent:
+
+        # ---- <day> review-senders batch ----
+        # <category>                    (in the order of categories)
+        key: category  # <agreement>    (in the order of entries)
+    """
+    lines = [f"# ---- {day.isoformat()} review-senders batch ----"]
+    for category in categories:
+        group = [e for e in entries if e["suggested"] == category]
+        if group:
+            lines.append(f"# {category}")
+            lines += [f"{yaml_key(e['rule'])}: {category}  # {e['agreement']}" for e in group]
+    return "".join(f"{indent}{line}\n" for line in lines)
+
+
+# sender_rules: as a top-level key, and what follows it on its line.
+_RULES_KEY = re.compile(r"^sender_rules:(.*)$")
+# A line at column 0 that is not blank and not a comment: the next top-level key.
+_TOP_LEVEL = re.compile(r"^[^\s#]")
+_INDENT = re.compile(r"^([ ]+)[^\s#]")
+
+
+def append_batch(
+    text: str, entries: Sequence[Entry], categories: Sequence[str], day: date
+) -> str:
+    """text (a sender_rules_file) with the batch of entries inserted after the
+    last indented line of its sender_rules: block mapping, in that block's
+    indent (two spaces when it has none). Every other byte stays. With no
+    sender_rules: key, a new one goes at the end. Raises CannotWrite when
+    sender_rules: has a value on its own line (a flow mapping like {}).
+    """
+    lines = text.splitlines(keepends=True)
+    if lines and not lines[-1].endswith("\n"):
+        lines[-1] += "\n"
+    keys = [(i, m) for i, line in enumerate(lines) if (m := _RULES_KEY.match(line))]
+    if not keys:
+        return "".join(lines) + "sender_rules:\n" + render_batch(entries, categories, day)
+
+    header, match = keys[0]
+    rest = match.group(1).strip()
+    if rest and not rest.startswith("#"):
+        raise CannotWrite(
+            "sender_rules: is not a block mapping (it has a value on its own line); "
+            "write it as one key per line to use --write"
+        )
+    end = next(
+        (i for i in range(header + 1, len(lines)) if _TOP_LEVEL.match(lines[i])), len(lines)
+    )
+    block = range(header + 1, end)
+    last = max((i for i in block if lines[i].strip() and lines[i][0].isspace()), default=header)
+    indent = next((m.group(1) for i in block if (m := _INDENT.match(lines[i]))), "  ")
+    batch = render_batch(entries, categories, day, indent)
+    return "".join(lines[: last + 1]) + batch + "".join(lines[last + 1:])
+
+
+def write_rules(
+    loaded: LabelFile,
+    config_path: str | None,
+    entries: Sequence[Entry],
+    out: TextIO,
+    day: date,
+) -> None:
+    """--write: append the writable entries to the sender_rules_file.
+
+    Checks that the new text, read with the same config (load_label_file), gives
+    the old rules plus the new ones and nothing else; writes <file>.bak; prints
+    the unified diff on out; replaces the file in one step. No writable entry:
+    says so on out, writes nothing. Raises CannotWrite (no sender_rules_file,
+    or a text that does not check out) or misty_config.ConfigError, and the
+    file is left as it was.
+    """
+    rules_file = sender_rules_file_path(loaded, config_path)
+    if rules_file is None:
+        raise CannotWrite(
+            "--write needs transform.sender_rules_file: the rules are inline in the config, "
+            "and --write does not edit the config"
+        )
+    review = loaded.review
+    chosen = writable(entries, review.write_min_agreement, review.write_min_messages)
+    if not chosen:
+        out.write(
+            "review-senders --write: no sender has at least "
+            f"{plural(review.write_min_messages, 'message')} and "
+            f"{round(100 * review.write_min_agreement)}% agreement; "
+            "nothing written\n"
+        )
+        return
+
+    path = Path(str(rules_file))
+    old_text = path.read_text(encoding="utf-8")
+    categories = loaded.pipeline.transform.categories
+    new_text = append_batch(old_text, chosen, categories, day)
+    old_rules = dict(loaded.pipeline.transform.sender_rules)
+    wanted = {**old_rules, **{e["rule"]: e["suggested"] for e in chosen}}
+    got = load_label_file(config_path, sender_rules_text=new_text).pipeline.transform.sender_rules
+    if dict(got) != wanted:
+        raise CannotWrite(
+            f"the new text of {path} does not read back as its rules plus the "
+            f"{plural(len(chosen), 'new rule')} (is sender_rules: in it twice?); nothing written"
+        )
+
+    shutil.copy2(path, f"{path}.bak")
+    out.writelines(difflib.unified_diff(
+        old_text.splitlines(keepends=True), new_text.splitlines(keepends=True),
+        str(path), str(path),
+    ))
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(new_text)
+        shutil.copymode(path, tmp)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+    out.write(
+        f"review-senders --write: added {plural(len(chosen), 'rule')} to {path} "
+        f"(backup: {path}.bak)\n"
+    )
+
+
 def run(
-    config: LabelConfig,
+    loaded: LabelFile,
     since: str,
     out: TextIO,
     *,
     min_count: int = 1,
     verbose: bool = False,
+    write: bool = False,
+    config_path: str | None = None,
+    today: date | None = None,
 ) -> None:
     """Print the senders with at least min_count messages on out: the compact
     rule lines, or with verbose the full YAML list (every sample, its headers
-    and has_unsubscribe). Raises CLIError (BadSince, NotmuchError).
+    and has_unsubscribe). With write, then append the confident ones to the
+    sender_rules_file (write_rules; config_path is the --config file loaded,
+    today dates the batch, default the local date). Raises CLIError
+    (BadSince, NotmuchError, CannotWrite).
     """
+    config: LabelConfig = loaded.pipeline
     t = config.transform
     query = review_query(since, config.extract.notmuch_query, t.categories)
     records = list(search(query, None, config.extract.lieer_maildir))
@@ -350,4 +511,6 @@ def run(
             hidden=len(every) - len(shown),
         ))
     out.write(render_conflicts(conflicts(records, t.sender_rules, t.categories)))
+    if write:
+        write_rules(loaded, config_path, every, out, today or date.today())
     out.flush()

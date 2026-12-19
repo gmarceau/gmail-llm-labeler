@@ -56,6 +56,7 @@ tasks:
       (lieer's Maildir, the last 4 weeks) with the config in config/. Run every two
       weeks. Pass flags after --, e.g.
       task review-senders -- --since 60d --min-count 3 --config examples/label.yaml
-      (--verbose: every subject with its headers)
+      (--verbose: every subject with its headers; --write: append the sure senders
+      that pass the review: thresholds to sender_rules_file, with a .bak and a diff)
     cmds:
       - venv/bin/gmail-llm review-senders {{.CLI_ARGS}}

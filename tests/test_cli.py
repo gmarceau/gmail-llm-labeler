@@ -209,12 +209,18 @@ def test_a_cli_error_exits_2_on_stderr(
 def test_review_senders_switches(recorded: Recorded) -> None:
     assert run_app("review-senders") == 0
     assert recorded.config is None
-    assert recorded.calls == [{"since": DEFAULT_SINCE, "min_count": 1, "verbose": False}]
+    assert recorded.calls == [{
+        "since": DEFAULT_SINCE, "min_count": 1, "verbose": False,
+        "write": False, "config_path": None,
+    }]
     assert run_app(
-        "review-senders", "-c", "f.yml", "--since", "30d", "--min-count", "3", "--verbose"
+        "review-senders", "-c", "f.yml", "--since", "30d", "--min-count", "3", "--verbose",
+        "--write",
     ) == 0
     assert recorded.config == "f.yml"
-    assert recorded.calls[-1] == {"since": "30d", "min_count": 3, "verbose": True}
+    assert recorded.calls[-1] == {
+        "since": "30d", "min_count": 3, "verbose": True, "write": True, "config_path": "f.yml",
+    }
 
 
 def test_review_senders_min_count_below_1_is_refused(recorded: Recorded) -> None:

@@ -550,10 +550,12 @@ with code 2.
 
 `review-senders` lists the senders that no sender rule covers yet. For each
 one it suggests a category, from the tags `label` already gave its mail. You
-copy the lines you agree with into `sender_rules`. After that, `label` gives
-their mail a category with no LLM call.
+copy the lines you agree with into `sender_rules`, or let `--write` add the
+sure ones for you. After that, `label` gives their mail a category with no
+LLM call.
 
-It only reads. It writes no tag, asks no LLM and does not talk to Gmail.
+It writes no tag, asks no LLM and does not talk to Gmail. Without `--write`
+it only reads.
 
 ### Run it
 
@@ -590,7 +592,7 @@ These tests build the test database and check the command:
 venv/bin/python -m pytest tests/test_review_senders.py
 ```
 
-Today: 49 passed.
+Today: 65 passed.
 
 ### Which mail it lists
 
@@ -700,7 +702,8 @@ messages not tagged yet, reads:
 ```
 
 The subjects are printed on the terminal only. The command logs nothing and
-writes no file, so your subjects and headers stay out of the log files.
+writes no file (except the rules file with `--write`), so your subjects and
+headers stay out of the log files.
 
 ### Rules whose recent mail disagrees
 
@@ -861,6 +864,90 @@ Each entry has:
 With no sender to list, `--verbose` prints `[]`. The rules whose recent
 mail disagrees come after the list, as comments.
 
+### `--write`
+
+`--write` prints the same report, then adds the most certain senders to
+the file that `transform.sender_rules_file` names. A sender is added when
+both are true:
+
+- at least `review.write_min_agreement` of its mail with a category tag has
+  the suggested category (default 0.8, so 80%);
+- it has at least `review.write_min_messages` messages in the window
+  (default 10).
+
+Both keys are in the `review:` block of the config (see
+[docs/CONFIGURATION.md](docs/CONFIGURATION.md)). `--min-count` only hides
+lines from the report; it does not change what `--write` adds.
+
+The new rules go in one batch at the end of the `sender_rules:` mapping,
+before the next top-level key such as `personal_domains:`. They are grouped
+by category, with the agreement as a comment:
+
+```yaml
+  # ---- 2026-12-18 review-senders batch ----
+  # newsletter
+  weekly-digest.example: newsletter  # 1/1
+```
+
+The rest of the file stays as it was, comments and order included. The
+batch uses the indent of the rules already there. With no `sender_rules:`
+key, the batch goes at the end of the file under a new one.
+
+`--write` never changes a rule you have. A rule whose recent mail disagrees
+is only reported.
+
+Before it replaces the file, `--write`:
+
+1. reads the new text with the same config, and checks that it gives the
+   old rules plus the new ones and nothing else;
+2. copies the file to `<file>.bak`;
+3. prints the change as a unified diff.
+
+If a step fails, the file is not changed and the command exits with code 2.
+When no sender is certain enough, it prints a line that says so and writes
+nothing.
+
+On the test database: copy `examples/label.yaml` to `label-copy.yaml`, move
+its `sender_rules` and `personal_domains` into a file `rules.yaml` next to
+it, set `sender_rules_file: rules.yaml`, and add
+
+```yaml
+review:
+  write_min_messages: 1
+```
+
+because every test sender has one message. Then:
+
+```bash
+venv/bin/gmail-llm review-senders --config label-copy.yaml --since 2026-11-01 --write
+```
+
+prints the report as in "Run it", then (paths shortened):
+
+```
+--- rules.yaml
++++ rules.yaml
+@@ -1,5 +1,8 @@
+ sender_rules:
+   substack.com: newsletter
++  # ---- 2026-12-18 review-senders batch ----
++  # newsletter
++  weekly-digest.example: newsletter  # 1/1
+ 
+ personal_domains:
+   - gmail.com
+review-senders --write: added 1 rule to rules.yaml (backup: rules.yaml.bak)
+```
+
+Run it again and nothing is added:
+
+```
+review-senders --write: no sender has at least 1 message and 80% agreement; nothing written
+```
+
+With the rules inline in the config, `--write` refuses: it never edits the
+config file.
+
 ### Every two weeks
 
 The Taskfile has an entry for the review. It reads the config in `config/`
@@ -883,7 +970,9 @@ On the test database this second command prints the same list as in
 The workflow:
 
 1. Run `task review-senders`. Add `-- --min-count 3` to skip the senders
-   with only a message or two.
+   with only a message or two. Or run `task review-senders -- --write` to
+   add the most certain senders for you (see `--write`), then go on with the
+   lines it left.
 2. Read the sure lines. Copy the ones you agree with under `sender_rules:`,
    as they are:
 
@@ -924,6 +1013,15 @@ Every error is printed on standard error with exit code 2.
 - **`Invalid sender_rules ... rule values must be one of the configured
   categories`**: a rule names a category that is not in
   `transform.categories`. The message lists the rules to fix.
+- **`--write needs transform.sender_rules_file`**: the rules are inline in
+  the config. Move them to their own file and name it with
+  `transform.sender_rules_file`.
+- **`sender_rules: is not a block mapping`** (`--write`): the rules file
+  writes `sender_rules:` on one line, as in `{a.com: main}`. Write one rule
+  per line.
+- **`does not read back as its rules plus the N new rules`** (`--write`): the
+  new text would not give the rules it should, for example because the file
+  has two `sender_rules:` keys. Fix the file by hand. Nothing was written.
 - **`0 of 0 messages` when you expected senders**: check
   `extract.lieer_maildir` and the `--since` window. A wrong directory
   matches nothing and is not an error.
