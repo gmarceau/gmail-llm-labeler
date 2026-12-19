@@ -29,6 +29,7 @@ from tests.helpers.corpus import (
 )
 
 GOLDEN_OUTPUT = Path(__file__).parent / "golden" / "review_senders.yaml"
+GOLDEN_COMPACT = Path(__file__).parent / "golden" / "review_senders.txt"
 CATEGORIES = ["transaction", "newsletter", "marketing", "cold-outreach", "main"]
 
 Entry = Dict[str, Any]
@@ -124,7 +125,10 @@ def review(
     config: Path,
     *extra: str,
 ) -> List[Entry]:
-    code, out, err = run_cli(monkeypatch, capsys, "review-senders", "--config", str(config), *extra)
+    """The --verbose output (the full YAML list), parsed."""
+    code, out, err = run_cli(
+        monkeypatch, capsys, "review-senders", "--config", str(config), "--verbose", *extra
+    )
     assert code == 0, err
     result = yaml.safe_load(out)
     return result or []
@@ -283,7 +287,9 @@ class TestWhichMail:
         self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
     ) -> None:
         config = review_db([mail("Old", "old@stale.example", days_ago=40)])
-        code, out, _ = run_cli(monkeypatch, capsys, "review-senders", "--config", str(config))
+        code, out, _ = run_cli(
+            monkeypatch, capsys, "review-senders", "--config", str(config), "--verbose"
+        )
         assert code == 0
         assert yaml.safe_load(out) == []
 
@@ -350,7 +356,7 @@ def test_review_senders_golden_output(
     domain (one row per address), the LinkedIn Maildir is outside lieer's path."""
     code, out, err = run_cli(
         monkeypatch, capsys, "review-senders", "--config", str(config_file),
-        "--since", "2026-11-01",
+        "--since", "2026-11-01", "--verbose",
     )
     assert code == 0, err
 
@@ -450,3 +456,192 @@ class TestSuggestion:
         config = review_db([mail("Hi", "pal@fresh.example", tags=["main"])])
         (e,) = review(monkeypatch, capsys, config)
         assert list(e) == ["rule", "count", "suggested", "agreement", "split", "samples"]
+
+
+# ------------------------------------------------ compact output (9v3.2)
+
+
+def compact(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    config: Path,
+    *extra: str,
+) -> str:
+    """The default output, as printed."""
+    code, out, err = run_cli(monkeypatch, capsys, "review-senders", "--config", str(config), *extra)
+    assert code == 0, err
+    return out
+
+
+def pasted(out: str) -> Dict[str, str]:
+    """The rules the output gives when pasted under 'sender_rules:'."""
+    return yaml.safe_load("sender_rules:\n" + out)["sender_rules"] or {}
+
+
+def receipts(n: int, tag: str = "transaction") -> List[Dict[str, Any]]:
+    """n receipts from shop.example, Receipt 0 the newest."""
+    return [
+        mail(f"Receipt {i}", "billing@shop.example", days_ago=1 + i / 10, tags=[tag])
+        for i in range(n)
+    ]
+
+
+class TestCompact:
+    def test_sure_senders_paste_under_sender_rules(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        config = review_db(
+            receipts(2)
+            + [mail("Weekly", "news@letters.example", tags=["newsletter"])]
+            + [mail("Hi", "pal@fresh.example")]
+        )
+        out = compact(monkeypatch, capsys, config)
+        assert pasted(out) == {"shop.example": "transaction", "letters.example": "newsletter"}
+
+    def test_the_whole_output(self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap) -> None:
+        config = review_db(
+            [mail("Ruled", "x@ruled.example", tags=["marketing"])]
+            + [mail("Weekly", "news@letters.example", tags=["newsletter"])]
+            + receipts(3)
+            + [mail("Hi", "pal@fresh.example")],
+            sender_rules={"ruled.example": "marketing"},
+        )
+        assert compact(monkeypatch, capsys, config) == (
+            "# 3 senders, 5 messages without a rule. Rules cover 1 of 6 messages (17%).\n"
+            "# transaction\n"
+            '  shop.example: transaction  # 3/3 · "Receipt 0", "Receipt 1", "Receipt 2"\n'
+            "# newsletter\n"
+            '  letters.example: newsletter  # 1/1 · "Weekly"\n'
+            "# ---- unsure: no category tag, or under 80% agreement ----\n"
+            '#  fresh.example:  # no category tag · "Hi"\n'
+        )
+
+    def test_groups_follow_the_categories_then_the_count(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        config = review_db(
+            [mail("Hi", "x@one.example", tags=["main"])]
+            + [mail(f"Hi {i}", "x@two.example", tags=["main"]) for i in range(2)]
+            + [mail("News", "x@news.example", tags=["newsletter"])]
+        )
+        keys = [line.split(":")[0].strip() for line in
+                compact(monkeypatch, capsys, config).splitlines()[1:]]
+        assert keys == ["# newsletter", "news.example", "# main", "two.example", "one.example"]
+
+    def test_at_the_threshold_is_sure_below_is_unsure(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        """4/5 is 80%: a rule. 3/4 is 75%: commented out, with the rest of the split."""
+        config = review_db(
+            receipts(4) + [mail("Sale", "deals@shop.example", tags=["marketing"])]
+            + [mail(f"News {i}", "x@mixed.example", days_ago=2 + i, tags=["newsletter"])
+               for i in range(3)]
+            + [mail("Promo", "x@mixed.example", tags=["marketing"])]
+        )
+        out = compact(monkeypatch, capsys, config)
+        assert pasted(out) == {"shop.example": "transaction"}
+        assert "  shop.example: transaction  # 4/5 (marketing 1) · " in out
+        assert '#  mixed.example: newsletter  # 3/4 (marketing 1) · "Promo", "News 0", "News 1"\n' in out
+
+    def test_a_tie_is_unsure(self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap) -> None:
+        config = review_db([
+            mail("Sale", "a@mixed.example", tags=["marketing"]),
+            mail("Order", "b@mixed.example", days_ago=2, tags=["transaction"]),
+        ])
+        out = compact(monkeypatch, capsys, config)
+        assert pasted(out) == {}
+        assert '#  mixed.example:  # tie 1/2 (transaction 1, marketing 1) · "Sale", "Order"\n' in out
+
+    def test_untagged_mail_shows_the_count(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        config = review_db(receipts(2) + [mail("Not labeled yet", "billing@shop.example")])
+        out = compact(monkeypatch, capsys, config)
+        assert "  shop.example: transaction  # 2/2 of 3 · " in out
+
+    def test_subjects_are_few_distinct_and_short(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        long = "A subject line that goes on and on, well past fifty characters"
+        config = review_db(
+            [mail("Same", "x@many.example", days_ago=1 + i / 10, tags=["main"]) for i in range(3)]
+            + [mail(long, "x@many.example", days_ago=2, tags=["main"])]
+            + [mail('Say "hi"', "x@many.example", days_ago=3, tags=["main"])]
+            + [mail("Fourth", "x@many.example", days_ago=4, tags=["main"])]
+        )
+        out = compact(monkeypatch, capsys, config)
+        line = next(x for x in out.splitlines() if x.startswith("  many.example:"))
+        assert line == (
+            '  many.example: main  # 6/6 · "Same", '
+            '"A subject line that goes on and on, well past fift…", "Say \\"hi\\""'
+        )
+
+    def test_min_count_hides_small_senders(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        config = review_db(
+            receipts(3)
+            + [mail("Hi", "pal@fresh.example"), mail("Hi", "x@other.example", tags=["main"])]
+        )
+        out = compact(monkeypatch, capsys, config, "--min-count", "2")
+        assert out.splitlines()[0] == (
+            "# 1 sender, 3 messages without a rule (2 senders hidden by --min-count). "
+            "Rules cover 0 of 5 messages (0%)."
+        )
+        assert "fresh.example" not in out and "other.example" not in out
+        assert pasted(out) == {"shop.example": "transaction"}
+
+    def test_min_count_applies_to_verbose(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        config = review_db(receipts(2) + [mail("Hi", "pal@fresh.example")])
+        output = review(monkeypatch, capsys, config, "--min-count", "2")
+        assert [e["rule"] for e in output] == ["shop.example"]
+
+    def test_min_count_must_be_positive(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        config = review_db([mail("Hi", "pal@fresh.example")])
+        code, out, _ = run_cli(
+            monkeypatch, capsys, "review-senders", "--config", str(config), "--min-count", "0"
+        )
+        assert code == 2
+        assert out == "" or "fresh.example" not in out
+
+    def test_empty_window(self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap) -> None:
+        config = review_db([mail("Old", "old@stale.example", days_ago=40)])
+        assert compact(monkeypatch, capsys, config) == (
+            "# 0 senders, 0 messages without a rule. Rules cover 0 of 0 messages.\n"
+        )
+
+    def test_subjects_are_not_logged(
+        self,
+        review_db: ReviewDb,
+        monkeypatch: MP,
+        capsys: Cap,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        config = review_db([mail("Secret subject 42", "someone@private.example")])
+        with caplog.at_level(logging.DEBUG):
+            out = compact(monkeypatch, capsys, config)
+        assert "Secret subject 42" in out
+        assert "Secret subject 42" not in "\n".join(r.getMessage() for r in caplog.records)
+
+
+def test_review_senders_golden_compact(
+    notmuch_db: NotmuchCorpus,
+    config_file: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The default output on the shared corpus."""
+    code, out, err = run_cli(
+        monkeypatch, capsys, "review-senders", "--config", str(config_file),
+        "--since", "2026-11-01",
+    )
+    assert code == 0, err
+    if os.environ.get("UPDATE_GOLDEN"):
+        GOLDEN_COMPACT.write_text(out)
+    assert GOLDEN_COMPACT.exists(), f"run with UPDATE_GOLDEN=1 to write {GOLDEN_COMPACT}"
+    assert out == GOLDEN_COMPACT.read_text()
+    assert pasted(out) == {"weekly-digest.example": "newsletter"}

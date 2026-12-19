@@ -133,14 +133,15 @@ do.
 The other commands only read:
 
 ```bash
-venv/bin/gmail-llm review-senders      # senders with no rule yet, as YAML
+venv/bin/gmail-llm review-senders      # senders with no rule yet, as rule lines
 venv/bin/gmail-llm validate-config     # check the config
 venv/bin/gmail-llm llm-log days        # LLM calls per day, from the logs
 ```
 
 Run `review-senders` every two weeks or so. It lists the senders of the last
-4 weeks that no sender rule covers. Pick a category for the ones you know and
-add them to `sender_rules` in `sender_rules.yaml`, by domain or by address:
+4 weeks that no sender rule covers, each with a category suggested from the
+tags `label` already gave its mail. Copy the lines you agree with into
+`sender_rules` in `sender_rules.yaml`, by domain or by address:
 
 ```yaml
 sender_rules:

@@ -108,10 +108,11 @@ the LLM logs to `tmp_path`.
   made before the rewrite: `label` must reproduce it.
 - `label_config.yaml`: the config those decisions were made with.
 - `dry_run.txt`: the output of `label --dry-run`.
-- `review_senders.yaml`: the output of `review-senders`.
+- `review_senders.txt`: the output of `review-senders`.
+- `review_senders.yaml`: the output of `review-senders --verbose`.
 
 A failing golden test means the behavior changed. The normal fix is in the
-code. Rewrite the two output files only when the change is wanted:
+code. Rewrite the output files only when the change is wanted:
 
 ```bash
 UPDATE_GOLDEN=1 venv/bin/python -m pytest tests/test_label_dry_run.py tests/test_review_senders.py

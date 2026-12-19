@@ -548,10 +548,10 @@ with code 2.
 
 ## `review-senders`
 
-`review-senders` lists the senders that no sender rule covers yet. You read
-the list, pick a category for the senders you know, and add them to
-`sender_rules`. After that, `label` gives their mail a category with no LLM
-call.
+`review-senders` lists the senders that no sender rule covers yet. For each
+one it suggests a category, from the tags `label` already gave its mail. You
+copy the lines you agree with into `sender_rules`. After that, `label` gives
+their mail a category with no LLM call.
 
 It only reads. It writes no tag, asks no LLM and does not talk to Gmail.
 
@@ -562,6 +562,151 @@ database that holds lieer's Maildir. It uses the same config as `label`.
 
 ```bash
 venv/bin/gmail-llm review-senders --config examples/label.yaml --since 2026-11-01
+```
+
+On the test database this prints:
+
+```yaml
+# 7 senders, 7 messages without a rule. Rules cover 1 of 8 messages (12%).
+# newsletter
+  weekly-digest.example: newsletter  # 1/1 · "This week in review"
+# ---- unsure: no category tag, or under 80% agreement ----
+#  carol.neighbor@gmail.com:  # no category tag · "Package left at my door"
+#  bob.colleague@gmail.com:  # no category tag · "Notes from today"
+#  store-receipts.example:  # no category tag · "Your receipt for order #12345"
+#  shop-deals.example:  # no category tag · "48-hour sale: 30% off everything"
+#  talentbridge-partners.example:  # no category tag · "Head of Engineering opportunity at a Series A star…"
+#  alice.friend@gmail.com:  # no category tag · "Dinner Saturday?"
+```
+
+The test database has 8 messages under lieer's Maildir. Seven are listed.
+The eighth comes from `substack.com`, which `examples/label.yaml` already has
+a rule for. Only `weekly-digest.example` has mail with a category tag, so it
+is the only sure line.
+
+These tests build the test database and check the command:
+
+```bash
+venv/bin/python -m pytest tests/test_review_senders.py
+```
+
+Today: 40 passed.
+
+### Which mail it lists
+
+- Only mail under lieer's Maildir (`extract.lieer_maildir`), like `label`.
+- Only mail received in the `--since` window.
+- Of that, the mail that `extract.notmuch_query` selects, plus the mail that
+  already has a category tag. So mail that `label` tagged on an earlier run
+  is still listed. Sent mail and mail you archived by hand are not.
+- Minus every sender that a rule covers: its address or its domain is a key
+  of `sender_rules`.
+
+### `--since`
+
+`--since` says how far back to read. It takes one notmuch date: `4weeks`,
+`30d`, `2026-12-01`. The default is `4weeks`.
+
+```bash
+venv/bin/gmail-llm review-senders --config examples/label.yaml --since 60d
+```
+
+The test mail is dated November 2026. While that is less than 60 days ago,
+this prints the same list as above.
+
+When the window holds no mail, the command prints only the summary line and
+exits with code 0. The test mail is older than 4 weeks, so the default
+window gives:
+
+```bash
+venv/bin/gmail-llm review-senders --config examples/label.yaml
+```
+
+```yaml
+# 0 senders, 0 messages without a rule. Rules cover 0 of 0 messages.
+```
+
+### `--min-count`
+
+`--min-count N` hides the senders with fewer than N messages in the window.
+The default is 1, which hides none. N must be 1 or more.
+
+```bash
+venv/bin/gmail-llm review-senders --config examples/label.yaml --since 2026-11-01 --min-count 2
+```
+
+Every sender in the test database has one message, so this hides them all:
+
+```yaml
+# 0 senders, 0 messages without a rule (7 senders hidden by --min-count). Rules cover 1 of 8 messages (12%).
+```
+
+`--min-count` works with `--verbose` too.
+
+### The output
+
+The output is valid YAML on standard output. Every line is either a comment
+or a rule, indented by two spaces so that it pastes straight under
+`sender_rules:`.
+
+1. **The summary line.** How many senders and messages are listed, how many
+   senders `--min-count` hid, and how many of the window's messages a rule
+   already covers. The window's messages are all the mail that "Which mail
+   it lists" selects, before the rules are applied.
+2. **The sure senders**, grouped by category under a `# <category>` line.
+   The groups are in the order of `transform.categories`. In a group, the
+   sender with the most messages comes first; senders with the same count
+   are in the order of their newest message. A sender is sure when it has a
+   suggested category and at least 80% of its mail with a category tag has
+   that category.
+3. **The unsure senders**, after the line `# ---- unsure: ... ----`. Each
+   line starts with `#`, so it does nothing if you paste it. These are the
+   senders with no suggestion, or with under 80% agreement. Delete the `#`
+   and fill in or change the category to use one.
+
+Each sender line reads:
+
+```
+  <key>: <category>  # <agreement>[ of <count>][ (<others>)] · "<subject>", ...
+```
+
+- `<key>`: the key to add to `sender_rules`. For a domain listed in
+  `transform.personal_domains` (such as `gmail.com`) it is the full address,
+  because each address there is a different person. For any other sender it
+  is the registered domain: mail from `news@mail.substack.com` is listed
+  under `substack.com`.
+- `<category>`: the suggested category: the one that most of the sender's
+  mail with a category tag has. It is empty when none of the mail has a
+  category tag, or when two categories tie for the top.
+- `<agreement>`: how sure that is, as `<top>/<tagged>`. `9/10` means 9 of
+  the 10 messages with a category tag have the top one. A tie reads
+  `tie 1/2`. Mail with no category tag reads `no category tag`.
+- ` of <count>`: shown when some of the sender's mail has no category tag;
+  `<count>` is all its messages in the window.
+- `(<others>)`: the other categories its mail has, with their counts,
+  largest first. A message with two category tags counts under both, and
+  once in `<tagged>`.
+- The subjects: up to 3 different subjects, newest first, each cut at 50
+  characters (`…` marks a cut).
+
+For example, a shop with 5 tagged receipts and 1 tagged sale, plus 2
+messages not tagged yet, reads:
+
+```
+  shop.example: transaction  # 5/6 of 8 (marketing 1) · "Receipt 4", "Sale", "Receipt 3"
+```
+
+The subjects are printed on the terminal only. The command logs nothing and
+writes no file, so your subjects and headers stay out of the log files.
+
+### `--verbose`
+
+`--verbose` prints the full list instead, as a YAML list: every message of
+every sender, with its headers. Use it when the subjects are not enough to
+decide.
+
+```bash
+venv/bin/gmail-llm review-senders --config examples/label.yaml --since 2026-11-01 --verbose
 ```
 
 On the test database this prints:
@@ -641,75 +786,16 @@ On the test database this prints:
     has_unsubscribe: false
 ```
 
-The test database has 8 messages under lieer's Maildir. Seven are listed.
-The eighth comes from `substack.com`, which `examples/label.yaml` already has
-a rule for.
+Each entry has:
 
-These tests build the test database and check the command:
-
-```bash
-venv/bin/python -m pytest tests/test_review_senders.py
-```
-
-Today: 27 passed.
-
-### Which mail it lists
-
-- Only mail under lieer's Maildir (`extract.lieer_maildir`), like `label`.
-- Only mail received in the `--since` window.
-- Of that, the mail that `extract.notmuch_query` selects, plus the mail that
-  already has a category tag. So mail that `label` tagged on an earlier run
-  is still listed. Sent mail and mail you archived by hand are not.
-- Minus every sender that a rule covers: its address or its domain is a key
-  of `sender_rules`.
-
-### `--since`
-
-`--since` says how far back to read. It takes one notmuch date: `4weeks`,
-`30d`, `2026-12-01`. The default is `4weeks`.
-
-```bash
-venv/bin/gmail-llm review-senders --config examples/label.yaml --since 60d
-```
-
-The test mail is dated November 2026. While that is less than 60 days ago,
-this prints the same list as above.
-
-When the window holds no uncovered sender, the command prints an empty list
-and exits with code 0. The test mail is older than 4 weeks, so the default
-window gives:
-
-```bash
-venv/bin/gmail-llm review-senders --config examples/label.yaml
-```
-
-```yaml
-[]
-```
-
-### The output
-
-The output is YAML on standard output: one entry per sender, the sender with
-the most messages first. Senders with the same count are in the order of
-their newest message.
-
-- `rule`: the key to add to `sender_rules`. For a domain listed in
-  `transform.personal_domains` (such as `gmail.com`) it is the full address,
-  because each address there is a different person. For any other sender it
-  is the registered domain: mail from `news@mail.substack.com` is listed
-  under `substack.com`.
+- `rule`: the key, as above.
 - `count`: how many messages from this sender are in the window.
-- `suggested`: the category to pick, from the category tags that `label`
-  already gave this sender's mail: the category most of it has. It is
-  `null` when none of the mail has a category tag yet, or when two
-  categories tie for the top (you choose).
-- `agreement`: how sure that is, as `<top>/<tagged>`: `9/10` means 9 of the
-  10 messages with a category tag have the top one. Mail with no category
-  tag does not count. `null` when no mail has a category tag.
+- `suggested`: the suggested category, or `null` (no category tag, or a
+  tie).
+- `agreement`: `<top>/<tagged>`, or `null` when no mail has a category tag.
 - `split`: how many messages carry each category tag, largest first;
   categories with the same count are in the order of
-  `transform.categories`. A message with two category tags counts under
-  both, and once in `agreement`.
+  `transform.categories`.
 - `samples`: every one of those messages, with no cap. Each has:
   - `subject`: the subject line.
   - `headers`: the headers that help tell bulk mail from personal mail, when
@@ -719,8 +805,7 @@ their newest message.
   - `has_unsubscribe`: true when the message has a `List-Unsubscribe` header
     or the word "unsubscribe" in its body.
 
-The samples are printed on the terminal only. The command logs nothing and
-writes no file, so your subjects and headers stay out of the log files.
+With no sender to list, `--verbose` prints `[]`.
 
 ### Every two weeks
 
@@ -743,24 +828,27 @@ On the test database this second command prints the same list as in
 
 The workflow:
 
-1. Run `task review-senders`.
-2. Read the entries from the top. For each sender you know, pick one of the
-   categories of `transform.categories`. Skip the senders you are not sure
-   about: the LLM keeps classifying their mail.
-3. Add one line per sender to `sender_rules`, the `rule` value as the key:
+1. Run `task review-senders`. Add `-- --min-count 3` to skip the senders
+   with only a message or two.
+2. Read the sure lines. Copy the ones you agree with under `sender_rules:`,
+   as they are:
 
    ```yaml
    sender_rules:
      substack.com: newsletter
-     shop-deals.example: marketing
+     weekly-digest.example: newsletter  # 1/1 · "This week in review"
    ```
 
-   The rules are in the config file, or in the file that
-   `transform.sender_rules_file` names (see
+   The comment can stay; YAML ignores it. The rules are in the config file,
+   or in the file that `transform.sender_rules_file` names (see
    [docs/CONFIGURATION.md](docs/CONFIGURATION.md)).
+3. Read the unsure lines. For a sender you know, copy the line, delete the
+   `#`, and write the category after the colon. Skip the others: the LLM
+   keeps classifying their mail.
 4. Run it again. The senders you added are gone from the list. With the rule
-   above added to a copy of `examples/label.yaml`, the list on the test
-   database has six entries and `shop-deals.example` is not one of them.
+   `shop-deals.example: marketing` added to a copy of `examples/label.yaml`,
+   the list on the test database has six senders, `shop-deals.example` is
+   not one of them, and the rules cover 2 of 8 messages (25%).
 
 A rule changes only the mail that `label` classifies after you add it. Mail
 that already has a category tag keeps it.
@@ -774,11 +862,14 @@ Every error is printed on standard error with exit code 2.
   `"2 weeks"`.
 - **`Didn't understand date specification`**: notmuch cannot read the date.
   The message also shows the whole notmuch query.
+- **`Argument of min-count expected to be [1..1000000]`**: `--min-count`
+  takes a whole number from 1 up.
 - **`Invalid sender_rules ... rule values must be one of the configured
   categories`**: a rule names a category that is not in
   `transform.categories`. The message lists the rules to fix.
-- **`[]` when you expected senders**: check `extract.lieer_maildir` and the
-  `--since` window. A wrong directory matches nothing and is not an error.
+- **`0 of 0 messages` when you expected senders**: check
+  `extract.lieer_maildir` and the `--since` window. A wrong directory
+  matches nothing and is not an error.
 - Other config errors and `notmuch not found on PATH` are the same as for
   `label`.
 

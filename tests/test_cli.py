@@ -128,8 +128,8 @@ def recorded(monkeypatch: pytest.MonkeyPatch) -> Recorded:
         rec.calls.append({"limit": limit, **kwargs})
         return int(kwargs.get("dry_run", False) and limit == 13)  # 13 messages fail
 
-    def review_run(config: Any, since: str, out: Any) -> None:
-        rec.calls.append({"since": since})
+    def review_run(config: Any, since: str, out: Any, **kwargs: Any) -> None:
+        rec.calls.append({"since": since, **kwargs})
 
     monkeypatch.setattr(cli, "load_label_file", load)
     monkeypatch.setattr(cli, "setup_logging", lambda verbosity: rec.calls.append({"v": verbosity}))
@@ -209,10 +209,17 @@ def test_a_cli_error_exits_2_on_stderr(
 def test_review_senders_switches(recorded: Recorded) -> None:
     assert run_app("review-senders") == 0
     assert recorded.config is None
-    assert recorded.calls == [{"since": DEFAULT_SINCE}]
-    assert run_app("review-senders", "-c", "f.yml", "--since", "30d") == 0
+    assert recorded.calls == [{"since": DEFAULT_SINCE, "min_count": 1, "verbose": False}]
+    assert run_app(
+        "review-senders", "-c", "f.yml", "--since", "30d", "--min-count", "3", "--verbose"
+    ) == 0
     assert recorded.config == "f.yml"
-    assert recorded.calls[-1] == {"since": "30d"}
+    assert recorded.calls[-1] == {"since": "30d", "min_count": 3, "verbose": True}
+
+
+def test_review_senders_min_count_below_1_is_refused(recorded: Recorded) -> None:
+    assert run_app("review-senders", "--min-count", "0") == 2
+    assert recorded.calls == []
 
 
 def test_validate_config_takes_one_optional_file(

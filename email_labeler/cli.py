@@ -2,7 +2,7 @@
 
     gmail-llm label [--dry-run]   gmi sync, classify mail from notmuch, write the
                                   tags, gmi push (--dry-run: classify and print only)
-    gmail-llm review-senders      senders no sender rule covers yet, as YAML
+    gmail-llm review-senders      senders no sender rule covers yet, as rule lines
     gmail-llm validate-config     check a config file for 'label'
     gmail-llm llm-log             read the LLM interaction and error logs
 
@@ -124,13 +124,18 @@ class Label(cli.Application):
 
 @GmailLLM.subcommand("review-senders")
 class ReviewSenders(cli.Application):
-    """List senders not yet covered by sender_rules, as pasteable rule candidates (YAML).
+    """List senders not yet covered by sender_rules, as rule lines to paste.
 
-    Reads notmuch (review_senders.py). A bad --since, a bad config or notmuch
-    failing raises, and main() reports it with exit 2.
+    Default: a summary line, then 'key: category  # agreement · subjects'
+    lines grouped by suggested category, then the unsure senders commented
+    out. --verbose: the full YAML list. Reads notmuch (review_senders.py). A
+    bad --since or --min-count, a bad config or notmuch failing exits 2.
     """
 
-    DESCRIPTION = "List senders not yet covered by sender_rules, as pasteable rule candidates (YAML)"
+    DESCRIPTION = (
+        "List senders not yet covered by sender_rules, as rule lines to paste under "
+        "sender_rules: (--verbose: every subject and its headers)"
+    )
 
     config = cli.SwitchAttr(
         ["-c", "--config"], str, default=None,
@@ -141,10 +146,22 @@ class ReviewSenders(cli.Application):
         "--since", str, default=review_senders_module.DEFAULT_SINCE,
         help="Read mail received since this notmuch date: 4weeks, 30d, 2026-12-01",
     )
+    min_count = cli.SwitchAttr(
+        "--min-count", cli.Range(1, 1_000_000), default=1,
+        help="Hide senders with fewer messages than this in the window",
+    )
+    verbose = cli.Flag(
+        "--verbose",
+        help="Print the full YAML list instead: every subject, its headers, has_unsubscribe, "
+        "the category split",
+    )
 
     def main(self) -> int:
         loaded = load_label_file(self.config)
-        review_senders_module.run(loaded.pipeline, self.since, sys.stdout)
+        review_senders_module.run(
+            loaded.pipeline, self.since, sys.stdout,
+            min_count=self.min_count, verbose=self.verbose,
+        )
         return 0
 
 

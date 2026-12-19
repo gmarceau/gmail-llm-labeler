@@ -1,21 +1,26 @@
 """'review-senders': the senders no sender rule covers yet, read from notmuch.
 
-Run every few weeks: it prints, as YAML, one entry per candidate rule key
-(an address on a personal domain, else the registered domain), ranked by
-count, with every message's subject, classification headers and
-has_unsubscribe, and a suggested category from the category tags 'label'
-already gave that mail. You pick a category and paste the key into
-sender_rules.
+Run every few weeks. One entry per candidate rule key (an address on a
+personal domain, else the registered domain), with a suggested category from
+the category tags 'label' already gave that mail.
+
+The default output (render_compact) is valid YAML: a summary comment, then
+'  key: category  # 9/10 · "subject", ...' lines grouped by category, ready
+to paste under sender_rules:, then the unsure senders (no suggestion, or
+under SURE_SHARE agreement) commented out. --verbose prints the full list
+instead: every message's subject, classification headers and
+has_unsubscribe. --min-count hides the senders with fewer messages.
 
 Which mail: lieer's Maildir only (notmuch_mail.search), received in the
 --since window, and either selected by extract.notmuch_query or already
 carrying a category tag. That is the mail 'label' sees; sent mail and mail
 archived by hand are left out.
 
-The samples are printed on the terminal only: nothing is logged and no file
+The subjects are printed on the terminal only: nothing is logged and no file
 is written.
 """
 
+import json
 from collections import Counter
 from typing import Any, Dict, Iterable, List, Mapping, Sequence, TextIO
 
@@ -28,6 +33,13 @@ from .label_config import LabelConfig
 from .notmuch_mail import Record, search
 
 DEFAULT_SINCE = "4weeks"
+# A suggestion this share of the tagged mail agrees on is printed as a rule;
+# below it, the sender goes in the commented-out unsure block.
+SURE_SHARE = 0.8
+# The compact output shows this many distinct subjects per sender, each cut
+# at SUBJECT_WIDTH characters.
+SUBJECTS = 3
+SUBJECT_WIDTH = 50
 
 Entry = Dict[str, Any]
 
@@ -139,13 +151,140 @@ def suggest(tag_sets: Iterable[Iterable[str]], categories: Sequence[str]) -> Ent
     }
 
 
-def run(config: LabelConfig, since: str, out: TextIO) -> None:
-    """Print the candidates as YAML on out. Raises CLIError (BadSince, NotmuchError)."""
+def is_covered(sender: str, sender_rules: Mapping[str, str]) -> bool:
+    """True when the address or the registered domain of sender is a sender_rules key."""
+    address = extract_address(sender)
+    domain = extract_domain(sender)
+    return bool(address and address in sender_rules) or bool(domain and domain in sender_rules)
+
+
+def covered_count(records: Iterable[Record], sender_rules: Mapping[str, str]) -> int:
+    """How many of the records come from a sender that a rule covers."""
+    return sum(1 for rec in records if is_covered(rec["from"], sender_rules))
+
+
+def is_sure(entry: Entry) -> bool:
+    """True when the entry has a suggestion that at least SURE_SHARE of its tagged mail agrees on."""
+    if entry["suggested"] is None:
+        return False
+    top, tagged = (int(n) for n in entry["agreement"].split("/"))
+    return bool(top >= SURE_SHARE * tagged)
+
+
+def yaml_key(key: str) -> str:
+    """key as a YAML mapping key: bare when YAML reads it back as itself, else quoted."""
+    try:
+        if yaml.safe_load(f"{key}: x") == {key: "x"}:
+            return key
+    except yaml.YAMLError:
+        pass
+    return json.dumps(key, ensure_ascii=False)
+
+
+def short_subject(subject: str) -> str:
+    """The subject in double quotes, cut at SUBJECT_WIDTH characters."""
+    if len(subject) > SUBJECT_WIDTH:
+        subject = subject[:SUBJECT_WIDTH] + "…"
+    return json.dumps(subject, ensure_ascii=False)
+
+
+def entry_line(entry: Entry) -> str:
+    """One sender as 'key: category  # agreement · "subject", ...' (no indent, no '#').
+
+    The comment gives the agreement, ' of <count>' when some mail has no
+    category tag, the other categories of the split in parentheses, and up
+    to SUBJECTS distinct subjects, each cut at SUBJECT_WIDTH characters. With
+    no suggestion the value is left empty and the comment says why (a tie,
+    or no category tag).
+    """
+    suggested = entry["suggested"]
+    split: Dict[str, int] = entry["split"]
+    if entry["agreement"] is None:
+        why = "no category tag"
+    else:
+        why = ("" if suggested else "tie ") + entry["agreement"]
+        tagged = int(entry["agreement"].split("/")[1])
+        if tagged < entry["count"]:
+            why += f" of {entry['count']}"
+        others = [f"{c} {n}" for c, n in split.items() if c != suggested]
+        if others:
+            why += f" ({', '.join(others)})"
+    subjects = pydash.uniq(s["subject"] for s in entry["samples"])[:SUBJECTS]
+    value = f" {suggested}" if suggested else ""
+    shown = ", ".join(short_subject(s) for s in subjects)
+    return f"{yaml_key(entry['rule'])}:{value}  # {why} · {shown}"
+
+
+def plural(n: int, word: str) -> str:
+    return f"{n} {word}" if n == 1 else f"{n} {word}s"
+
+
+def render_compact(
+    entries: Sequence[Entry],
+    categories: Sequence[str],
+    *,
+    covered: int,
+    total: int,
+    hidden: int,
+) -> str:
+    """The default output: a summary comment, then the sure entries grouped by
+    category (in the order of categories), indented to paste under
+    sender_rules:, then the unsure entries commented out.
+
+    entries are the printed ones (largest first); covered and total are the
+    window's messages a rule covers and all of them; hidden is how many
+    senders --min-count left out.
+    """
+    messages = sum(e["count"] for e in entries)
+    summary = f"# {plural(len(entries), 'sender')}, {plural(messages, 'message')} without a rule"
+    if hidden:
+        summary += f" ({plural(hidden, 'sender')} hidden by --min-count)"
+    summary += f". Rules cover {covered} of {plural(total, 'message')}"
+    summary += f" ({round(100 * covered / total)}%)." if total else "."
+    lines = [summary]
+
+    sure = [e for e in entries if is_sure(e)]
+    for category in categories:
+        group = [e for e in sure if e["suggested"] == category]
+        if group:
+            lines.append(f"# {category}")
+            lines += [f"  {entry_line(e)}" for e in group]
+
+    unsure = [e for e in entries if not is_sure(e)]
+    if unsure:
+        lines.append(
+            f"# ---- unsure: no category tag, or under {round(100 * SURE_SHARE)}% agreement ----"
+        )
+        lines += [f"#  {entry_line(e)}" for e in unsure]
+    return "\n".join(lines) + "\n"
+
+
+def run(
+    config: LabelConfig,
+    since: str,
+    out: TextIO,
+    *,
+    min_count: int = 1,
+    verbose: bool = False,
+) -> None:
+    """Print the senders with at least min_count messages on out: the compact
+    rule lines, or with verbose the full YAML list (every sample, its headers
+    and has_unsubscribe). Raises CLIError (BadSince, NotmuchError).
+    """
     t = config.transform
     query = review_query(since, config.extract.notmuch_query, t.categories)
-    records = search(query, None, config.extract.lieer_maildir)
-    result = candidates(records, t.sender_rules, t.personal_domains, t.categories)
-    # The YAML, then one blank line.
-    out.write(yaml.dump(result, default_flow_style=False, sort_keys=False, allow_unicode=True))
-    out.write("\n")
+    records = list(search(query, None, config.extract.lieer_maildir))
+    every = candidates(records, t.sender_rules, t.personal_domains, t.categories)
+    shown = [e for e in every if e["count"] >= min_count]
+    if verbose:
+        # The YAML, then one blank line.
+        out.write(yaml.dump(shown, default_flow_style=False, sort_keys=False, allow_unicode=True))
+        out.write("\n")
+    else:
+        out.write(render_compact(
+            shown, t.categories,
+            covered=covered_count(records, t.sender_rules),
+            total=len(records),
+            hidden=len(every) - len(shown),
+        ))
     out.flush()
