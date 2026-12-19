@@ -570,6 +570,7 @@ On the test database this prints:
 
 ```yaml
 # 7 senders, 7 messages without a rule. Rules cover 1 of 8 messages (12%).
+# New rules only, for senders no rule covers: add them under sender_rules:. Your existing rules are kept.
 # newsletter
   weekly-digest.example: newsletter  # 1/1 · "This week in review"
 # ---- unsure: no category tag, or under 80% agreement ----
@@ -579,12 +580,14 @@ On the test database this prints:
 #  shop-deals.example:  # no category tag · "48-hour sale: 30% off everything"
 #  talentbridge-partners.example:  # no category tag · "Head of Engineering opportunity at a Series A star…"
 #  alice.friend@gmail.com:  # no category tag · "Dinner Saturday?"
+# --write would add none of these: it needs at least 10 messages and 80% agreement (the review: block of the config).
 ```
 
 The test database has 8 messages under lieer's Maildir. Seven are listed.
 The eighth comes from `substack.com`, which `examples/label.yaml` already has
 a rule for. Only `weekly-digest.example` has mail with a category tag, so it
-is the only sure line.
+is the only sure line. It has one message, too few for `--write` (see the
+last line).
 
 These tests build the test database and check the command:
 
@@ -592,7 +595,7 @@ These tests build the test database and check the command:
 venv/bin/python -m pytest tests/test_review_senders.py
 ```
 
-Today: 65 passed.
+Today: 72 passed.
 
 ### Which mail it lists
 
@@ -655,19 +658,29 @@ or a rule, indented by two spaces so that it pastes straight under
    senders `--min-count` hid, and how many of the window's messages a rule
    already covers. The window's messages are all the mail that "Which mail
    it lists" selects, before the rules are applied.
-2. **The sure senders**, grouped by category under a `# <category>` line.
+2. **The line `# New rules only, ...`.** The lines are rules to add to the
+   ones you have, not a new set to replace them: every sender listed has no
+   rule yet. Add them under your `sender_rules:`; keep your existing rules.
+   Not shown when no sender is listed.
+3. **The sure senders**, grouped by category under a `# <category>` line.
    The groups are in the order of `transform.categories`. In a group, the
    sender with the most messages comes first; senders with the same count
    are in the order of their newest message. A sender is sure when it has a
    suggested category and at least 80% of its mail with a category tag has
    that category.
-3. **The unsure senders**, after the line `# ---- unsure: ... ----`. Each
+4. **The unsure senders**, after the line `# ---- unsure: ... ----`. Each
    line starts with `#`, so it does nothing if you paste it. These are the
    senders with no suggestion, or with under 80% agreement. Delete the `#`
    and fill in or change the category to use one.
-4. **The rules whose recent mail disagrees**, after the line
+5. **The rules whose recent mail disagrees**, after the line
    `# ---- rules whose recent mail disagrees ... ----`. Shown only when there
    are some. See below.
+6. **The `--write` line.** How many of the sure senders `--write` would add
+   for you, and the command to run (see "`--write`"). `--write` asks for
+   more than a sure line: by default 10 messages or more as well as 80%
+   agreement. When no sender passes, the line says what `--write` needs
+   instead. Not shown when no sender is sure, nor with `--write` or
+   `--verbose`.
 
 Each sender line reads:
 
@@ -736,6 +749,7 @@ venv/bin/gmail-llm review-senders --config label-copy.yaml --since 2026-11-01
 
 ```yaml
 # 6 senders, 6 messages without a rule. Rules cover 2 of 8 messages (25%).
+# New rules only, for senders no rule covers: add them under sender_rules:. Your existing rules are kept.
 # ---- unsure: no category tag, or under 80% agreement ----
 #  carol.neighbor@gmail.com:  # no category tag · "Package left at my door"
 #  bob.colleague@gmail.com:  # no category tag · "Notes from today"
@@ -916,13 +930,25 @@ review:
   write_min_messages: 1
 ```
 
-because every test sender has one message. Then:
+because every test sender has one message. Without `--write`, the report
+now ends with:
+
+```bash
+venv/bin/gmail-llm review-senders --config label-copy.yaml --since 2026-11-01
+```
+
+```yaml
+# --write would add 1 of these rules (at least 1 message and 80% agreement): run the same command with --write (gmail-llm review-senders --write, or task review-senders -- --write). It keeps a .bak and prints the diff.
+```
+
+Then:
 
 ```bash
 venv/bin/gmail-llm review-senders --config label-copy.yaml --since 2026-11-01 --write
 ```
 
-prints the report as in "Run it", then (paths shortened):
+prints the report as in "Run it" (minus its `--write` line), then (paths
+shortened):
 
 ```
 --- rules.yaml

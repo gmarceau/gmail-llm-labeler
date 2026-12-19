@@ -154,6 +154,39 @@ def test_bad_limit_or_empty_query_is_refused(notmuch_db: NotmuchCorpus) -> None:
         search("  ", None, LIEER)
 
 
+def test_notmuch_runs_do_not_grow_with_the_messages(
+    notmuch_db: NotmuchCorpus, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Speed: one notmuch run starts and opens the database each time, so
+    search may not run it once (or twice) per message, as it did before
+    gmail-llm-labeler-531. Here: the config read, the id search, one show
+    for every message's files and tags."""
+    import email_labeler.notmuch_mail as nm
+
+    runs: List[tuple[str, ...]] = []
+    real = nm._notmuch
+
+    def counting(*args: str, input: str | None = None) -> str:
+        runs.append(args)
+        return real(*args, input=input)
+
+    monkeypatch.setattr(nm, "_notmuch", counting)
+    records = search("*", None, LIEER)
+    assert len(records) > 3
+    assert len(runs) <= 3, runs
+
+
+def test_tags_and_file_come_with_excluded_tags(notmuch_db: NotmuchCorpus) -> None:
+    # A message whose tag is in search.exclude_tags, asked for by its tag:
+    # its tags and its file still come back.
+    msg = CORPUS["personal"]
+    notmuch_db.run("tag", "+spam", "--", f"id:{msg.message_id}")
+    (rec,) = search("tag:spam", None, LIEER)
+    assert rec["id"] == msg.message_id
+    assert "spam" in rec["tags"]
+    assert Path(rec["path"]).is_relative_to(notmuch_db.lieer_maildir)
+
+
 def test_relative_database_path_is_read_from_home(
     notmuch_db: NotmuchCorpus, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

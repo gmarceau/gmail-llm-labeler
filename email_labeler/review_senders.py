@@ -4,7 +4,8 @@ Run every few weeks. One entry per candidate rule key (an address on a
 personal domain, else the registered domain), with a suggested category from
 the category tags 'label' already gave that mail.
 
-The default output (render_compact) is valid YAML: a summary comment, then
+The default output (render_compact) is valid YAML: a summary comment, a
+comment saying these are new rules to add (existing rules are kept), then
 '  key: category  # 9/10 · "subject", ...' lines grouped by category, ready
 to paste under sender_rules:, then the unsure senders (no suggestion, or
 under SURE_SHARE agreement) commented out. --verbose prints the full list
@@ -13,7 +14,9 @@ has_unsubscribe. --min-count hides the senders with fewer messages.
 
 Both end with the rules whose recent mail disagrees (conflicts): the
 sender_rules whose own category is on under SURE_SHARE of their tagged mail
-in the window, commented out. A report only: no rule is ever changed.
+in the window, commented out. A report only: no rule is ever changed. The
+default output without --write then ends with one comment line on how many
+rules --write would add, and the command (render_write_hint).
 
 Which mail: lieer's Maildir only (notmuch_mail.search), received in the
 --since window, and either selected by extract.notmuch_query or already
@@ -44,7 +47,13 @@ import yaml
 from .classify import sender_rule
 from .errors import CLIError
 from .headers import extract_address, extract_domain
-from .label_config import LabelConfig, LabelFile, load_label_file, sender_rules_file_path
+from .label_config import (
+    LabelConfig,
+    LabelFile,
+    LabelReview,
+    load_label_file,
+    sender_rules_file_path,
+)
 from .notmuch_mail import Record, search
 
 DEFAULT_SINCE = "4weeks"
@@ -55,6 +64,11 @@ SURE_SHARE = 0.8
 # at SUBJECT_WIDTH characters.
 SUBJECTS = 3
 SUBJECT_WIDTH = 50
+# The second line of the default output: the rules are to add, not a new set.
+ADDITIONS_ONLY = (
+    "# New rules only, for senders no rule covers: add them under sender_rules:. "
+    "Your existing rules are kept."
+)
 
 Entry = Dict[str, Any]
 
@@ -256,7 +270,7 @@ def render_compact(
         summary += f" ({plural(hidden, 'sender')} hidden by --min-count)"
     summary += f". Rules cover {covered} of {plural(total, 'message')}"
     summary += f" ({round(100 * covered / total)}%)." if total else "."
-    lines = [summary]
+    lines = [summary, ADDITIONS_ONLY] if entries else [summary]
 
     sure = [e for e in entries if is_sure(e)]
     for category in categories:
@@ -272,6 +286,30 @@ def render_compact(
         )
         lines += [f"#  {entry_line(e)}" for e in unsure]
     return "\n".join(lines) + "\n"
+
+
+def render_write_hint(writable_count: int, any_sure: bool, review: LabelReview) -> str:
+    """The last line of the default output, when --write is not given: how
+    many rules --write would add (writable_count, from writable() on every
+    sender, --min-count or not) and the command. When it would add none but
+    some sender is sure: why not, in one line. No sure sender: "" (nothing
+    to suggest)."""
+    needs = (
+        f"at least {plural(review.write_min_messages, 'message')} and "
+        f"{round(100 * review.write_min_agreement)}% agreement"
+    )
+    if writable_count:
+        return (
+            f"# --write would add {writable_count} of these rules ({needs}): "
+            "run the same command with --write (gmail-llm review-senders --write, "
+            "or task review-senders -- --write). It keeps a .bak and prints the diff.\n"
+        )
+    if any_sure:
+        return (
+            f"# --write would add none of these: it needs {needs} "
+            "(the review: block of the config).\n"
+        )
+    return ""
 
 
 def conflicts(
@@ -513,4 +551,8 @@ def run(
     out.write(render_conflicts(conflicts(records, t.sender_rules, t.categories)))
     if write:
         write_rules(loaded, config_path, every, out, today or date.today())
+    elif not verbose:
+        review = loaded.review
+        ready = writable(every, review.write_min_agreement, review.write_min_messages)
+        out.write(render_write_hint(len(ready), any(is_sure(e) for e in shown), review))
     out.flush()

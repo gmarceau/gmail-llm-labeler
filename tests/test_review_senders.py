@@ -510,12 +510,15 @@ class TestCompact:
         )
         assert compact(monkeypatch, capsys, config) == (
             "# 3 senders, 5 messages without a rule. Rules cover 1 of 6 messages (17%).\n"
-            "# transaction\n"
+            + ADDITIONS
+            + "# transaction\n"
             '  shop.example: transaction  # 3/3 · "Receipt 0", "Receipt 1", "Receipt 2"\n'
             "# newsletter\n"
             '  letters.example: newsletter  # 1/1 · "Weekly"\n'
             "# ---- unsure: no category tag, or under 80% agreement ----\n"
             '#  fresh.example:  # no category tag · "Hi"\n'
+            "# --write would add none of these: it needs at least 10 messages and "
+            "80% agreement (the review: block of the config).\n"
         )
 
     def test_groups_follow_the_categories_then_the_count(
@@ -527,7 +530,7 @@ class TestCompact:
             + [mail("News", "x@news.example", tags=["newsletter"])]
         )
         keys = [line.split(":")[0].strip() for line in
-                compact(monkeypatch, capsys, config).splitlines()[1:]]
+                compact(monkeypatch, capsys, config).splitlines()[2:-1]]
         assert keys == ["# newsletter", "news.example", "# main", "two.example", "one.example"]
 
     def test_at_the_threshold_is_sure_below_is_unsure(
@@ -1015,3 +1018,71 @@ class TestWrite:
         assert code == 2
         assert "sender_rules_file" in err
         assert config.read_text() == before
+
+
+# ------------------- additions only, the --write hint (gmail-llm-labeler-531)
+
+
+ADDITIONS = (
+    "# New rules only, for senders no rule covers: add them under sender_rules:. "
+    "Your existing rules are kept.\n"
+)
+
+
+class TestAdditionsAndHint:
+    def test_the_second_line_says_additions_only(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        out = compact(monkeypatch, capsys, review_db(receipts(2)))
+        assert out.splitlines(keepends=True)[1] == ADDITIONS
+
+    def test_the_last_line_counts_what_write_would_add(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        # shop.example, letters.example and pal@gmail.com pass the default
+        # thresholds; tiny.example is sure but has 2 messages.
+        out = compact(monkeypatch, capsys, review_db(sure_mail(), personal_domains=["gmail.com"]))
+        assert "  tiny.example: marketing  # 2/2 · " in out
+        assert out.endswith(
+            "# --write would add 3 of these rules (at least 10 messages and 80% agreement): "
+            "run the same command with --write (gmail-llm review-senders --write, "
+            "or task review-senders -- --write). It keeps a .bak and prints the diff.\n"
+        )
+
+    def test_the_count_follows_the_review_block(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        config = review_db(sure_mail(), personal_domains=["gmail.com"])
+        data = yaml.safe_load(config.read_text())
+        data["review"] = {"write_min_agreement": 0.6, "write_min_messages": 2}
+        config.write_text(yaml.safe_dump(data))
+        out = compact(monkeypatch, capsys, config)
+        assert "\n# --write would add 5 of these rules (at least 2 messages and 60% agreement)" in out
+
+    def test_sure_but_too_few_says_why(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        out = compact(monkeypatch, capsys, review_db(receipts(2)))
+        assert out.endswith(
+            "# --write would add none of these: it needs at least 10 messages and "
+            "80% agreement (the review: block of the config).\n"
+        )
+
+    def test_nothing_sure_no_hint(self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap) -> None:
+        out = compact(monkeypatch, capsys, review_db([mail("Hi", "pal@fresh.example")]))
+        assert "--write" not in out
+
+    def test_no_hint_with_write(self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap) -> None:
+        rules = with_rules_file(review_db(receipts(10)))
+        code, out, err = write_run(monkeypatch, capsys, rules.parent / "config.yaml")
+        assert code == 0, err
+        assert "--write would add" not in out
+
+    def test_the_output_still_pastes(
+        self, review_db: ReviewDb, monkeypatch: MP, capsys: Cap
+    ) -> None:
+        out = compact(monkeypatch, capsys, review_db(sure_mail(), personal_domains=["gmail.com"]))
+        assert pasted(out) == {
+            "shop.example": "transaction", "letters.example": "newsletter",
+            "tiny.example": "marketing", "pal@gmail.com": "main",
+        }

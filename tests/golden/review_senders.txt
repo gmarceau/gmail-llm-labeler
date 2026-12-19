@@ -1,4 +1,5 @@
 # 7 senders, 7 messages without a rule. Rules cover 1 of 8 messages (12%).
+# New rules only, for senders no rule covers: add them under sender_rules:. Your existing rules are kept.
 # newsletter
   weekly-digest.example: newsletter  # 1/1 · "This week in review"
 # ---- unsure: no category tag, or under 80% agreement ----
@@ -8,3 +9,4 @@
 #  shop-deals.example:  # no category tag · "48-hour sale: 30% off everything"
 #  talentbridge-partners.example:  # no category tag · "Head of Engineering opportunity at a Series A star…"
 #  alice.friend@gmail.com:  # no category tag · "Dinner Saturday?"
+# --write would add none of these: it needs at least 10 messages and 80% agreement (the review: block of the config).

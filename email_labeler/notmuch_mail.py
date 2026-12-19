@@ -9,6 +9,7 @@ Messages are identified by their notmuch message id, not by a Gmail id taken
 from the file name.
 """
 
+import json
 from email import policy
 from email.message import EmailMessage
 from email.parser import BytesParser
@@ -91,10 +92,13 @@ def search(query: str, limit: int | None, lieer_maildir: str) -> List[Record]:
         args.append(f"--limit={limit}")
     ids = [item.removeprefix("id:") for item in _split0(_notmuch(*args, "--", scoped))]
 
-    return [
-        {**_read(message_id, _lieer_file(message_id, lieer_dir)), "tags": _tags(message_id)}
-        for message_id in ids
-    ]
+    found = _files_and_tags(ids)
+    records = []
+    for message_id in ids:
+        files, tags = found.get(message_id, ([], []))
+        path = _lieer_file(message_id, files, lieer_dir)
+        records.append({**_read(message_id, path), "tags": tags})
+    return records
 
 
 def apply(lines: Iterable[str]) -> None:
@@ -110,21 +114,54 @@ def apply(lines: Iterable[str]) -> None:
         _notmuch("tag", "--batch", input=batch)
 
 
-def _lieer_file(message_id: str, lieer_dir: LocalPath) -> LocalPath:
-    out = _notmuch("search", "--output=files", "--format=text0", "--", _id_term(message_id))
-    files = sorted(local.path(f) for f in _split0(out))
+# How many messages one 'notmuch show' asks for: one run for a few weeks of
+# mail, and a command line well under the system's limit.
+SHOW_CHUNK = 1000
+
+
+def _files_and_tags(ids: List[str]) -> Dict[str, tuple[List[str], List[str]]]:
+    """{message id: (its files, its sorted tags)}, from one 'notmuch show' per
+    SHOW_CHUNK ids, instead of two notmuch runs per message (each run opens
+    the database). --exclude=false: an id that search found comes back even
+    when it carries a tag of search.exclude_tags. Raises NotmuchError."""
+    found: Dict[str, tuple[List[str], List[str]]] = {}
+    for start in range(0, len(ids), SHOW_CHUNK):
+        terms = " or ".join(_id_term(i) for i in ids[start:start + SHOW_CHUNK])
+        out = _notmuch(
+            "show", "--format=json", "--body=false", "--entire-thread=false",
+            "--exclude=false", "--", terms,
+        )
+        try:
+            threads = json.loads(out)
+        except ValueError as e:
+            raise NotmuchError(f"notmuch show gave output that is not JSON: {e}") from e
+        for msg in _messages(threads):
+            files = msg.get("filename", [])
+            found[msg["id"]] = (
+                [files] if isinstance(files, str) else list(files),
+                sorted(msg.get("tags", [])),
+            )
+    return found
+
+
+def _messages(node: Any) -> Iterable[Dict[str, Any]]:
+    """Every message in notmuch show's JSON (threads of [message, replies] pairs)."""
+    if isinstance(node, dict):
+        if "id" in node:
+            yield node
+    elif isinstance(node, list):
+        for item in node:
+            yield from _messages(item)
+
+
+def _lieer_file(message_id: str, filenames: Iterable[str], lieer_dir: LocalPath) -> LocalPath:
+    files = sorted(local.path(f) for f in filenames)
     inside = [f for f in files if f.is_relative_to(lieer_dir)]
     if not inside:
         raise NotmuchError(
             f"message {message_id!r} has no file under {lieer_dir}: {[str(f) for f in files]}"
         )
     return inside[0]
-
-
-def _tags(message_id: str) -> List[str]:
-    """The message's notmuch tags, sorted. Raises NotmuchError."""
-    out = _notmuch("search", "--output=tags", "--format=text0", "--", _id_term(message_id))
-    return sorted(_split0(out))
 
 
 def _read(message_id: str, path: LocalPath) -> Record:
